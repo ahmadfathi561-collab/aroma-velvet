@@ -1,0 +1,1323 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aroma &amp; Velvet | أروما آند فيلفيت - Specialty Coffee &amp; Lounge</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Caveat:wght@600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            arabic: ['Cairo', 'sans-serif'],
+            sans: ['Plus Jakarta Sans', 'Cairo', 'sans-serif'],
+            serif: ['Playfair Display', 'serif'],
+            script: ['Caveat', 'Cairo', 'cursive']
+          }
+        }
+      }
+    }
+  </script>
+
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- Supabase (anon key only, from app/shared/config.js) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Absolute paths from the aroma-velvet root, so the page also works
+       when opened as app/customer or app/customer/ (no trailing
+       index.html). Relative ../shared/... broke in that case (404). -->
+  <script src="../shared/config.js"></script>
+  <script src="../shared/supabase-client.js"></script>
+
+  <style>
+    * { scroll-behavior: smooth; }
+    body { overflow-x: hidden; background-color: #212121; color: #ffffff; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #181818; }
+    ::-webkit-scrollbar-thumb { background: #F39C12; border-radius: 9999px; }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(18px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-up { animation: fadeUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinner { width: 44px; height: 44px; border-radius: 9999px; border: 4px solid rgba(243,156,18,0.25); border-top-color: #F39C12; animation: spin 0.9s linear infinite; }
+    /* Warm cafe backdrop: fixed photo + dark gradient overlay. The photo is
+       a subtle texture only — the overlay keeps every text readable, and
+       #root sits above the backdrop. */
+    .page-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; background: url('../shared/assets/hero.jpg') center center / cover no-repeat; }
+    .page-bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(33,33,33,0.72) 0%, rgba(33,33,33,0.86) 35%, rgba(29,12,15,0.92) 70%, rgba(29,12,15,0.94) 100%); }
+    #root { position: relative; z-index: 1; }
+  </style>
+</head>
+<body class="bg-[#212121] text-white antialiased selection:bg-[#F39C12] selection:text-[#1D0C0F]">
+  <div class="page-bg" aria-hidden="true"></div>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // ------------------------------------------------------------------
+    // No browser persistent storage is used as a database anywhere in
+    // this file. The session token and the unsubmitted cart draft live
+    // in sessionStorage only (see app/shared/supabase-client.js).
+    // Orders, menu and prices come from Supabase; prices are integer
+    // cents from the server, never a hardcoded EGP value in this file.
+    // ------------------------------------------------------------------
+
+    const Icon = ({ name, className = "w-5 h-5" }) => {
+      const icons = {
+        coffee: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M17 8h1a4 4 0 110 8h-1M3 8h14v9a4 4 0 01-4 4H7a4 4 0 01-4-4V8zm3-4v2m4-2v2m4-2v2" />,
+        search: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z" />,
+        bag: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z" />,
+        globe: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />,
+        plus: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M12 4v16m8-8H4" />,
+        minus: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M20 12H4" />,
+        x: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M6 18L18 6M6 6l12 12" />,
+        check: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.4" d="M5 13l4 4L19 7" />,
+        trash: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />,
+        qr: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1-1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />,
+        clock: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />,
+        bell: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0" />,
+        receipt: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M9 12h6m-6 4h6M9 8h6M5 3h14a1 1 0 011 1v17l-2.5-1.5L15 21l-2.5-1.5L10 21l-2.5-1.5L5 21V4a1 1 0 011-1z" />
+      };
+      return (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          {icons[name] || null}
+        </svg>
+      );
+    };
+
+    const STAGES = ['new', 'confirmed', 'preparing', 'ready', 'served'];
+
+    const T = {
+      ar: {
+        brand: 'أروما آند فيلفيت',
+        heroScript: 'أجود أنواع القهوة',
+        heroTitle: 'اجعل يومك رائعاً مع قهوتنا المختصة!',
+        heroSub: 'اطلب من طاولتك مباشرة، وتابع طلبك لحظة بلحظة. لا حاجة لإنشاء حساب.',
+        menuTitle: 'قائمة المشروبات والمأكولات',
+        menuSubtitle: 'تشكيلة فاخرة محضرة بعناية فائقة لتمنحك تجربة استثنائية',
+        searchPlaceholder: 'ابحث عن مشروب، لاتيه، برجر، حلوى...',
+        showingCount: 'عرض',
+        itemsWord: 'صنف متاح',
+        allCategories: 'جميع الأقسام',
+        addBtn: 'أضف للطلب',
+        tableLabel: 'طاولة رقم',
+        sessionOpen: 'جلستك مفتوحة',
+        sessionBillRequested: 'تم طلب الفاتورة',
+        myOrder: 'حالة طلبي',
+        sizeLabel: 'اختر الحجم',
+        extrasLabel: 'إضافات مميزة',
+        notesLabel: 'ملاحظات للباريستا',
+        notesPlaceholder: 'مثال: سكر خفيف، ثلج قليل...',
+        addToCart: 'إضافة للسلة',
+        cartTitle: 'سلة الطلبات',
+        emptyCart: 'سلة طلباتك فارغة حالياً',
+        emptyCartSub: 'اختر مشروبك أو وجبتك المفضلة من القائمة بالأعلى.',
+        promoPlaceholder: 'كود الخصم (مثال: AROMA10)',
+        applyBtn: 'تطبيق',
+        promoNote: 'يتم احتساب الخصم من الخادم عند الإرسال، ويظهر الإجمالي المؤكد مع طلبك.',
+        subtotal: 'المجموع الفرعي',
+        tax: 'الضريبة',
+        service: 'رسوم الخدمة',
+        discountServer: 'الخصم (يحسبه الخادم)',
+        total: 'الإجمالي',
+        confirmOrder: 'تأكيد وإرسال الطلب',
+        orderSent: 'تم إرسال طلبك بنجاح! جاري التحضير',
+        toastAdded: 'تمت الإضافة إلى سلة طلباتك',
+        unavailable: 'غير متاح حالياً',
+        bestseller: 'الأكثر طلباً',
+        newTag: 'جديد',
+        loading: 'جاري تحميل المنيو من طاولتك...',
+        retry: 'إعادة المحاولة',
+        needQrTitle: 'امسح رمز QR الموجود على طاولتك',
+        needQrText: 'افتح كاميرا هاتفك وامسح الرمز الموجود على الطاولة لفتح المنيو الخاص بطاولتك. لا يمكن الطلب بدون رمز الطاولة.',
+        needQrDemo: 'للتجربة: نفّذ هذا الاستعلام في محرر SQL في Supabase لعرض رموز الطاولات، ثم افتح الرابط برمز إحدى الطاولات.',
+        setupTitle: 'الخادم غير مهيأ بعد',
+        setupText: 'هذا التطبيق يعمل مع Supabase، ولم يتم إدخال بيانات الاتصال بعد. لن يتم عرض أي قائمة تجريبية وهمية قبل اكتمال الإعداد.',
+        setupStep1: 'أنشئ مشروع Supabase مجاني.',
+        setupStep2: 'نفّذ بالترتيب: 001_saas_core.sql ثم 002_session_and_menu_rpc.sql ثم seed_demo_aroma_velvet.sql.',
+        setupStep3: 'انشر دالة create-order من supabase/functions/create-order/.',
+        setupStep4: 'انسخ app/shared/config.example.js إلى app/shared/config.js وأدخل SUPABASE_URL و SUPABASE_ANON_KEY.',
+        setupStep5: 'افتح ../customer/?t=<qr_token> لأي طاولة من جدول tables.',
+        invalidQr: 'رمز QR غير صالح أو الطاولة غير متاحة. امسح الرمز مرة أخرى.',
+        sessionExpired: 'انتهت جلستك. امسح رمز QR على طاولتك مرة أخرى لفتح جلسة جديدة.',
+        orderFailed: 'تعذّر إرسال الطلب. حاول مرة أخرى.',
+        functionMissing: 'دالة create-order غير منشورة بعد على Supabase. لم يتم إرسال طلبك — انشر الدالة ثم حاول مرة أخرى.',
+        requestSent: 'تم إرسال طلبك، وسيصلك أحد أفراد الفريق.',
+        requestAlready: 'لديك طلب معلّق من هذا النوع بالفعل.',
+        billTitle: 'فاتورة الجلسة',
+        billNote: 'الدفع عند الكاشير. طرق الدفع المتاحة تظهر حسب إعدادات المطعم.',
+        payAtCashier: 'ادفع عند الكاشير',
+        close: 'إغلاق',
+        received: 'تم الاستلام',
+        confirmed: 'تم التأكيد',
+        preparing: 'قيد التحضير',
+        ready: 'جاهز',
+        served: 'تم التقديم',
+        cancelled: 'ملغي',
+        orderForTable: 'طلبك على طاولة',
+        orderNumber: 'طلب رقم',
+        noActiveOrder: 'لا يوجد طلب نشط حالياً',
+        trackOrder: 'تتبع طلبك',
+        callWaiter: 'استدعاء النادل',
+        requestWater: 'ماء',
+        requestUtensils: 'أدوات مائدة',
+        requestHelp: 'مساعدة',
+        requestBill: 'طلب الفاتورة',
+        pending: 'بانتظار التنفيذ',
+        accepted: 'تم القبول',
+        inProgress: 'قيد التنفيذ',
+        completed: 'تم التنفيذ',
+        requiredOption: 'هذا الاختيار مطلوب قبل الإضافة.',
+        addressVal: 'شارع 9، المعادي، القاهرة، مصر',
+        hoursVal: 'يومياً من 8:00 صباحاً حتى 12:00 منتصف الليل',
+        demoNote: 'نسخة تجريبية للعرض — Aroma & Velvet مطعم تجريبي وليس مطعماً حقيقياً.'
+      },
+      en: {
+        brand: 'Aroma & Velvet',
+        heroScript: 'Best Coffee',
+        heroTitle: 'Make your day great with our special coffee!',
+        heroSub: 'Order right from your table and follow your order live. No account needed.',
+        menuTitle: 'OUR MENU',
+        menuSubtitle: 'Handcrafted beverages, artisanal bakes, and gourmet bites',
+        searchPlaceholder: 'Search hot coffee, iced drinks, desserts...',
+        showingCount: 'Showing',
+        itemsWord: 'available items',
+        allCategories: 'All Categories',
+        addBtn: 'Order Item',
+        tableLabel: 'Table #',
+        sessionOpen: 'Your session is open',
+        sessionBillRequested: 'Bill requested',
+        myOrder: 'My Order',
+        sizeLabel: 'Select Size',
+        extrasLabel: 'Signature Add-ons',
+        notesLabel: 'Barista Notes',
+        notesPlaceholder: 'e.g., Extra hot, light ice...',
+        addToCart: 'Add to Order Bag',
+        cartTitle: 'Your Order Bag',
+        emptyCart: 'Your bag is currently empty',
+        emptyCartSub: 'Explore our menu above and add your favorite items.',
+        promoPlaceholder: 'Promo code (e.g. AROMA10)',
+        applyBtn: 'Apply',
+        promoNote: 'The discount is calculated by the server when you submit, and the confirmed total comes back with your order.',
+        subtotal: 'Subtotal',
+        tax: 'Tax',
+        service: 'Service charge',
+        discountServer: 'Discount (server-calculated)',
+        total: 'Total Amount',
+        confirmOrder: 'Confirm & Send Order',
+        orderSent: 'Order sent! Being prepared now',
+        toastAdded: 'Added to your order bag',
+        unavailable: 'Currently unavailable',
+        bestseller: 'Popular',
+        newTag: 'New',
+        loading: 'Loading the menu for your table...',
+        retry: 'Try again',
+        needQrTitle: 'Scan the QR code on your table',
+        needQrText: 'Point your phone camera at the QR code on your table to open the menu for your table. You cannot order without a table QR code.',
+        needQrDemo: 'To try the demo: run this query in the Supabase SQL Editor to list table QR tokens, then open the URL with one table token.',
+        setupTitle: 'Backend not set up yet',
+        setupText: 'This app runs on Supabase, and the connection details have not been entered yet. No fake demo menu is shown before setup is complete.',
+        setupStep1: 'Create a free Supabase project.',
+        setupStep2: 'Run in order: 001_saas_core.sql, then 002_session_and_menu_rpc.sql, then seed_demo_aroma_velvet.sql.',
+        setupStep3: 'Deploy the create-order Edge Function from supabase/functions/create-order/.',
+        setupStep4: 'Copy app/shared/config.example.js to app/shared/config.js and set SUPABASE_URL and SUPABASE_ANON_KEY.',
+        setupStep5: 'Open ../customer/?t=<qr_token> for any table in the tables table.',
+        invalidQr: 'Invalid QR code or table unavailable. Please scan the code again.',
+        sessionExpired: 'Your session has ended. Scan the QR code on your table again to open a new session.',
+        orderFailed: 'Could not send the order. Please try again.',
+        functionMissing: 'The create-order Edge Function is not deployed on Supabase yet. Your order was NOT sent — deploy the function and try again.',
+        requestSent: 'Request sent — a team member is on the way.',
+        requestAlready: 'You already have a pending request of this type.',
+        billTitle: 'Session Bill',
+        billNote: 'Pay at the cashier. Available payment methods follow the restaurant settings.',
+        payAtCashier: 'Pay at the cashier',
+        close: 'Close',
+        received: 'Received',
+        confirmed: 'Confirmed',
+        preparing: 'Being Crafted',
+        ready: 'Ready',
+        served: 'Served',
+        cancelled: 'Cancelled',
+        orderForTable: 'Order for Table',
+        orderNumber: 'Order #',
+        noActiveOrder: 'No active order yet',
+        trackOrder: 'Track your order',
+        callWaiter: 'Call Waiter',
+        requestWater: 'Water',
+        requestUtensils: 'Utensils',
+        requestHelp: 'Assistance',
+        requestBill: 'Request Bill',
+        pending: 'Pending',
+        accepted: 'Accepted',
+        inProgress: 'In progress',
+        completed: 'Completed',
+        requiredOption: 'This choice is required before adding.',
+        addressVal: 'Street 9, Maadi, Cairo, Egypt',
+        hoursVal: 'Daily: 8:00 AM – 12:00 AM',
+        demoNote: 'Demo build for showcasing — Aroma & Velvet is a demo concept, not a real restaurant.'
+      }
+    };
+
+    // Money: server cents -> display. Currency comes from the server
+    // settings in the menu payload; never a hardcoded EGP price here.
+    function fmtCents(cents, currency) {
+      const n = Number(cents || 0) / 100;
+      const s = Number.isInteger(n) ? String(n) : n.toFixed(2);
+      return s + ' ' + (currency || 'EGP');
+    }
+
+    function App() {
+      // If config.js / supabase-client.js failed to load, window.Aroma is
+      // undefined. Show the setup screen instead of crashing to black.
+      if (typeof window.Aroma === 'undefined') {
+        return (
+          <div style={{color: '#fff', background: '#212121', minHeight: '100vh', padding: 24, fontFamily: 'sans-serif'}}>
+            <h1>Aroma &amp; Velvet</h1>
+            <p>Supabase is not configured or config.js failed to load. Check that ../shared/config.js and ../shared/supabase-client.js load (open them in the browser), then reload.</p>
+          </div>
+        );
+      }
+      const [lang, setLang] = useState(() => {
+        try {
+          const saved = sessionStorage.getItem(window.Aroma.STORAGE.lang);
+          return saved === 'en' || saved === 'ar' ? saved : window.Aroma.defaultLang();
+        } catch (e) {
+          return 'ar';
+        }
+      });
+      const t = T[lang];
+
+      const [phase, setPhase] = useState('boot'); // boot | setup | no-qr | loading | ready | error
+      const [errorMsg, setErrorMsg] = useState('');
+      const [tableInfo, setTableInfo] = useState(null);
+      const [session, setSession] = useState(null); // { id, status, reused }
+      const [sessionToken, setSessionTokenState] = useState(null);
+      const [menu, setMenu] = useState(null); // get_branch_menu payload
+      const [sessionState, setSessionState] = useState(null); // get_session_orders payload
+      const [activeOrderId, setActiveOrderId] = useState(null);
+      const [lastOrder, setLastOrder] = useState(null); // { order_number, total_cents }
+
+      const [activeCategory, setActiveCategory] = useState('all');
+      const [searchQuery, setSearchQuery] = useState('');
+      const [selectedProduct, setSelectedProduct] = useState(null);
+      const [variationId, setVariationId] = useState(null);
+      const [selectedOptions, setSelectedOptions] = useState({}); // groupId -> [optionId]
+      const [optError, setOptError] = useState('');
+      const [notes, setNotes] = useState('');
+      const [qty, setQty] = useState(1);
+
+      const [cart, setCart] = useState(() => { try { return window.Aroma.getCartDraft(); } catch (e) { return []; } });
+      const [promoCode, setPromoCode] = useState('');
+      const [isCartOpen, setIsCartOpen] = useState(false);
+      const [isBillOpen, setIsBillOpen] = useState(false);
+      const [submitting, setSubmitting] = useState(false);
+      const [requesting, setRequesting] = useState(null); // request type in flight
+      const [toast, setToast] = useState('');
+
+      const sessionTokenRef = useRef(null);
+      sessionTokenRef.current = sessionToken;
+      const phaseRef = useRef(phase);
+      phaseRef.current = phase;
+
+      useEffect(() => {
+        document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+        document.documentElement.lang = lang;
+        try { sessionStorage.setItem(window.Aroma.STORAGE.lang, lang); } catch (e) {}
+      }, [lang]);
+
+      useEffect(() => { window.Aroma.setCartDraft(cart); }, [cart]);
+
+      const showToast = (msg) => {
+        setToast(msg);
+        setTimeout(() => setToast(''), 3000);
+      };
+
+      // ---- session snapshot (tracker + requests + bill) -------------------
+      const refreshSession = async (token) => {
+        const tk = token || sessionTokenRef.current;
+        if (!tk) return;
+        try {
+          const data = await window.Aroma.callRpc('get_session_orders', { p_session_token: tk });
+          setSessionState(data);
+          if (data && data.session) {
+            // Also fills in the session id on the stored-token reuse path,
+            // where boot() only knew the token — the Realtime/polling
+            // effect below depends on session.id being set.
+            setSession(prev => ({
+              id: data.session.id,
+              status: data.session.status,
+              reused: prev ? !!prev.reused : true
+            }));
+          }
+          if (data && Array.isArray(data.orders) && data.orders.length > 0) {
+            setActiveOrderId(prev => {
+              if (prev && data.orders.some(o => o.id === prev)) return prev;
+              return data.orders[0].id;
+            });
+          }
+        } catch (e) {
+          // A 28000 here means the session ended (token rotated/closed).
+          if (String(e.message || '').indexOf('invalid or closed session') !== -1) {
+            window.Aroma.clearSession();
+            setErrorMsg(t.sessionExpired);
+            setPhase('error');
+          }
+          // Otherwise keep the last known state; the next poll retries.
+        }
+      };
+
+      // ---- boot: config -> QR -> resolve -> session -> menu ---------------
+      useEffect(() => {
+        let cancelled = false;
+        const boot = async () => {
+          try {
+            if (!window.Aroma.isConfigured()) { setPhase('setup'); return; }
+            const qr = window.Aroma.getQrToken();
+            if (!qr) { setPhase('no-qr'); return; }
+            setPhase('loading');
+
+            const resolved = await window.Aroma.callRpc('resolve_table_by_qr', { p_qr_token: qr });
+            const row = Array.isArray(resolved) ? resolved[0] : resolved;
+            if (!row || !row.table_id) throw new Error(t.invalidQr);
+            if (cancelled) return;
+            setTableInfo(row);
+
+            // Reuse the stored session token for this table when it still
+            // validates; otherwise open (or re-open) a session via RPC.
+            let token = window.Aroma.getSessionToken();
+            let menuData = null;
+            if (token && window.Aroma.getStoredTableId() === row.table_id) {
+              try {
+                menuData = await window.Aroma.callRpc('get_branch_menu', {
+                  p_branch_id: row.branch_id, p_session_token: token
+                });
+              } catch (e) { token = null; menuData = null; }
+            }
+            if (!menuData) {
+              const opened = await window.Aroma.callRpc('open_table_session', { p_table_id: row.table_id });
+              const o = Array.isArray(opened) ? opened[0] : opened;
+              if (!o || !o.session_token) throw new Error(t.invalidQr);
+              token = o.session_token;
+              window.Aroma.setSessionToken(token, row.table_id);
+              if (cancelled) return;
+              setSession({ id: o.session_id, status: o.status, reused: !!o.reused });
+              setSessionTokenState(token);
+              menuData = await window.Aroma.callRpc('get_branch_menu', {
+                p_branch_id: row.branch_id, p_session_token: token
+              });
+            } else {
+              setSessionTokenState(token);
+              // Session id/status come from the snapshot below.
+              setSession(prev => prev || { id: null, status: 'open', reused: true });
+            }
+            if (cancelled) return;
+            setMenu(menuData);
+            await refreshSession(token);
+            if (cancelled) return;
+            setPhase('ready');
+          } catch (e) {
+            if (cancelled) return;
+            setErrorMsg(e && e.message ? e.message : t.orderFailed);
+            setPhase('error');
+          }
+        };
+        boot();
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, []);
+
+      // ---- live updates: Realtime + polling fallback ----------------------
+      // Realtime needs a session-scoped policy (Phase 5). Until then the
+      // 10s RPC poll below is the reliable path — the channel is attempted
+      // and any change it does deliver triggers the same refresh.
+      useEffect(() => {
+        if (phase !== 'ready' || !session || !session.id) return;
+        let channel = null;
+        try {
+          const sb = window.Aroma.client();
+          channel = sb.channel('customer-session-' + session.id)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter: 'session_id=eq.' + session.id }, () => refreshSession())
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'order_items' }, () => refreshSession())
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'service_requests', filter: 'session_id=eq.' + session.id }, () => refreshSession())
+            .subscribe();
+        } catch (e) { /* polling below covers it */ }
+        const timer = setInterval(() => refreshSession(), 10000);
+        return () => {
+          clearInterval(timer);
+          if (channel) { try { window.Aroma.client().removeChannel(channel); } catch (e) {} }
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [phase, session && session.id]);
+
+      // ---- derived menu / cart data (display only; server re-prices) -----
+      const currency = menu && menu.restaurant ? menu.restaurant.currency : 'EGP';
+      const taxPercent = menu && menu.restaurant ? Number(menu.restaurant.tax_percent || 0) : 0;
+      const servicePercent = menu && menu.restaurant ? Number(menu.restaurant.service_percent || 0) : 0;
+      const products = menu ? menu.products || [] : [];
+      // Hide empty categories from customers (e.g. a seeded category with no products yet)
+      const categories = (menu ? menu.categories || [] : []).filter(cat =>
+        products.some(p => p.category_id === cat.id));
+      const productById = useMemo(() => {
+        const m = {};
+        products.forEach(p => { m[p.id] = p; });
+        return m;
+      }, [products]);
+
+      const filteredProducts = useMemo(() => {
+        const q = searchQuery.toLowerCase().trim();
+        return products.filter(p => {
+          const matchCat = activeCategory === 'all' || p.category_id === activeCategory;
+          const matchSearch = !q ||
+            (p.name_ar || '').toLowerCase().includes(q) ||
+            (p.name_en || '').toLowerCase().includes(q) ||
+            (p.desc_ar || '').toLowerCase().includes(q) ||
+            (p.desc_en || '').toLowerCase().includes(q);
+          return matchCat && matchSearch;
+        });
+      }, [products, activeCategory, searchQuery]);
+
+      const getCategoryCount = (catId) => {
+        if (catId === 'all') return products.length;
+        return products.filter(p => p.category_id === catId).length;
+      };
+
+      const lineUnitCents = (line) => {
+        const p = productById[line.productId];
+        if (!p) return 0;
+        let unit = Number(p.price_cents || 0);
+        if (line.variationId) {
+          const v = (p.variations || []).find(vv => vv.id === line.variationId);
+          if (v) unit += Number(v.price_delta_cents || 0);
+        }
+        (line.optionIds || []).forEach(oid => {
+          (p.option_groups || []).forEach(g => {
+            const o = (g.options || []).find(oo => oo.id === oid);
+            if (o) unit += Number(o.price_delta_cents || 0);
+          });
+        });
+        return unit;
+      };
+
+      const cartCount = cart.reduce((s, l) => s + Number(l.qty || 0), 0);
+      const cartSubtotalCents = cart.reduce((s, l) => s + lineUnitCents(l) * Number(l.qty || 0), 0);
+      const cartTaxCents = Math.round(cartSubtotalCents * taxPercent / 100);
+      const cartServiceCents = Math.round(cartSubtotalCents * servicePercent / 100);
+      const cartTotalCents = cartSubtotalCents + cartTaxCents + cartServiceCents;
+      // NOTE: promo discount is NOT subtracted here. The Edge Function
+      // validates the code and returns the confirmed total. Showing a
+      // client-side discount would be a fake total.
+
+      const myOrders = sessionState && Array.isArray(sessionState.orders) ? sessionState.orders : [];
+      const myRequests = sessionState && Array.isArray(sessionState.requests) ? sessionState.requests : [];
+      const activeOrder = myOrders.find(o => o.id === activeOrderId) || myOrders[0] || null;
+      const pendingRequest = (type) => myRequests.find(r => r.type === type && (r.status === 'pending' || r.status === 'accepted' || r.status === 'in_progress'));
+
+      // ---- product modal --------------------------------------------------
+      const openProductModal = (prod) => {
+        if (!prod.is_available) return;
+        setSelectedProduct(prod);
+        const availVars = (prod.variations || []).filter(v => v.is_available !== false);
+        setVariationId(availVars.length > 0 ? availVars[0].id : null);
+        setSelectedOptions({});
+        setOptError('');
+        setNotes('');
+        setQty(1);
+      };
+
+      const toggleOption = (group, opt) => {
+        if (opt.is_available === false) return;
+        setSelectedOptions(prev => {
+          const cur = prev[group.id] || [];
+          if (cur.includes(opt.id)) return { ...prev, [group.id]: cur.filter(id => id !== opt.id) };
+          if (cur.length >= Number(group.max_select || 1)) return prev; // max enforced
+          return { ...prev, [group.id]: [...cur, opt.id] };
+        });
+      };
+
+      const modalUnitCents = useMemo(() => {
+        if (!selectedProduct) return 0;
+        return lineUnitCents({
+          productId: selectedProduct.id,
+          variationId,
+          optionIds: Object.values(selectedOptions).flat()
+        });
+      }, [selectedProduct, variationId, selectedOptions]);
+
+      const addToCart = () => {
+        if (!selectedProduct) return;
+        // Required option groups: selected count must reach min_select.
+        for (const g of (selectedProduct.option_groups || [])) {
+          const n = (selectedOptions[g.id] || []).length;
+          if ((g.is_required || Number(g.min_select || 0) > 0) && n < Number(g.min_select || 0)) {
+            setOptError(t.requiredOption);
+            return;
+          }
+        }
+        const line = {
+          key: Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+          productId: selectedProduct.id,
+          variationId: variationId,
+          optionIds: Object.values(selectedOptions).flat(),
+          notes: notes.trim(),
+          qty
+        };
+        setCart(prev => [...prev, line]);
+        setSelectedProduct(null);
+        showToast(t.toastAdded);
+      };
+
+      // ---- submit order (Edge Function is the only trusted path) ---------
+      const submitOrder = async () => {
+        if (cart.length === 0 || submitting || !sessionTokenRef.current) return;
+        setSubmitting(true);
+        const idempotencyKey = (window.crypto && window.crypto.randomUUID)
+          ? window.crypto.randomUUID()
+          : 'idem-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+        try {
+          const res = await window.Aroma.invokeFunction('create-order', {
+            session_token: sessionTokenRef.current,
+            idempotency_key: idempotencyKey,
+            promo_code: promoCode.trim() ? promoCode.trim().toUpperCase() : null,
+            items: cart.map(l => ({
+              product_id: l.productId,
+              variation_id: l.variationId || null,
+              option_ids: l.optionIds || [],
+              qty: Number(l.qty || 1),
+              notes: l.notes || ''
+            }))
+          });
+          if (res.error) {
+            const msg = String((res.error && (res.error.message || res.error)) || '');
+            if (/not found|404|Failed to fetch|NetworkError|FunctionsFetchError/i.test(msg)) {
+              throw new Error(t.functionMissing);
+            }
+            throw new Error(msg || t.orderFailed);
+          }
+          const data = res.data || {};
+          setLastOrder({
+            order_number: data.order_number,
+            total_cents: data.total_cents,
+            status: data.status || 'new'
+          });
+          setCart([]);
+          window.Aroma.clearCartDraft();
+          setPromoCode('');
+          setIsCartOpen(false);
+          await refreshSession();
+          if (data.order_id) setActiveOrderId(data.order_id);
+          showToast(t.orderSent);
+        } catch (e) {
+          showToast(e && e.message ? e.message : t.orderFailed);
+        } finally {
+          setSubmitting(false);
+        }
+      };
+
+      // ---- service requests ----------------------------------------------
+      const sendRequest = async (type) => {
+        if (requesting || !sessionTokenRef.current) return;
+        if (pendingRequest(type)) { showToast(t.requestAlready); if (type === 'bill') setIsBillOpen(true); return; }
+        setRequesting(type);
+        try {
+          await window.Aroma.callRpc('create_service_request', {
+            p_session_token: sessionTokenRef.current,
+            p_type: type,
+            p_note: ''
+          });
+          await refreshSession();
+          showToast(t.requestSent);
+          if (type === 'bill') setIsBillOpen(true);
+        } catch (e) {
+          showToast(e && e.message ? e.message : t.orderFailed);
+        } finally {
+          setRequesting(null);
+        }
+      };
+
+      const scrollToTracker = () => {
+        if (!activeOrder) { showToast(t.noActiveOrder); return; }
+        setTimeout(() => {
+          const el = document.getElementById('my-order-tracker');
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 60);
+      };
+
+      // ---- screens: setup / no-QR / loading / error ----------------------
+      if (phase === 'setup') {
+        return (
+          <div className={`min-h-screen bg-transparent ${lang === 'ar' ? 'font-arabic' : 'font-sans'} flex items-center justify-center p-6`}>
+            <div className="w-full max-w-lg rounded-3xl bg-[#1D0C0F] border border-[#F39C12]/40 p-7 space-y-4 animate-fade-up">
+              <div className="w-12 h-12 rounded-full bg-[#F39C12] text-[#1D0C0F] flex items-center justify-center"><Icon name="coffee" className="w-6 h-6" /></div>
+              <h1 className="text-xl font-extrabold">{t.setupTitle}</h1>
+              <p className="text-sm text-white/70 leading-relaxed">{t.setupText}</p>
+              <ol className="space-y-2 text-sm text-white/85 list-decimal ps-5">
+                <li>{t.setupStep1}</li>
+                <li>{t.setupStep2}</li>
+                <li>{t.setupStep3}</li>
+                <li>{t.setupStep4}</li>
+                <li>{t.setupStep5}</li>
+              </ol>
+              <p className="text-xs text-white/45">{t.demoNote}</p>
+            </div>
+          </div>
+        );
+      }
+
+      if (phase === 'no-qr') {
+        return (
+          <div className={`min-h-screen bg-transparent ${lang === 'ar' ? 'font-arabic' : 'font-sans'} flex items-center justify-center p-6`}>
+            <div className="w-full max-w-lg rounded-3xl bg-[#1D0C0F] border border-[#F39C12]/40 p-7 space-y-4 text-center animate-fade-up">
+              <div className="w-14 h-14 rounded-full bg-[#F39C12]/20 text-[#F39C12] flex items-center justify-center mx-auto"><Icon name="qr" className="w-7 h-7" /></div>
+              <h1 className="text-xl font-extrabold">{t.needQrTitle}</h1>
+              <p className="text-sm text-white/70 leading-relaxed">{t.needQrText}</p>
+              <div className="rounded-2xl bg-black/40 border border-white/10 p-4 text-start space-y-2">
+                <p className="text-xs text-white/60">{t.needQrDemo}</p>
+                <code className="block text-xs text-[#FFB833] break-all" dir="ltr">select number, qr_token from tables order by number;</code>
+                <code className="block text-xs text-white/70 break-all" dir="ltr">../customer/?t=&lt;qr_token&gt;</code>
+              </div>
+              <button onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} className="px-5 py-2 rounded-full bg-white/10 text-xs font-bold">
+                {lang === 'ar' ? 'English' : 'عربي'}
+              </button>
+            </div>
+          </div>
+        );
+      }
+
+      if (phase === 'boot' || phase === 'loading') {
+        return (
+          <div className={`min-h-screen bg-transparent ${lang === 'ar' ? 'font-arabic' : 'font-sans'} flex flex-col items-center justify-center gap-4 p-6`}>
+            <div className="spinner" />
+            <p className="text-sm font-bold text-white/70">{t.loading}</p>
+          </div>
+        );
+      }
+
+      if (phase === 'error') {
+        return (
+          <div className={`min-h-screen bg-transparent ${lang === 'ar' ? 'font-arabic' : 'font-sans'} flex items-center justify-center p-6`}>
+            <div className="w-full max-w-md rounded-3xl bg-[#1D0C0F] border border-red-500/40 p-7 space-y-4 text-center animate-fade-up">
+              <h1 className="text-lg font-extrabold text-[#FFB833]">{errorMsg || t.orderFailed}</h1>
+              <p className="text-sm text-white/60">{t.sessionExpired}</p>
+              <button onClick={() => window.location.reload()} className="px-6 py-3 rounded-full bg-gradient-to-r from-[#F39C12] to-[#FFB833] text-[#1D0C0F] font-extrabold text-sm">
+                {t.retry}
+              </button>
+            </div>
+          </div>
+        );
+      }
+
+      // ---- ready: main customer UI ---------------------------------------
+      const stageIndex = (status) => {
+        if (status === 'cancelled') return -1;
+        const i = STAGES.indexOf(status || 'new');
+        return i === -1 ? 0 : i;
+      };
+
+      return (
+        <div className={`min-h-screen ${lang === 'ar' ? 'font-arabic' : 'font-sans'}`}>
+          {toast && (
+            <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 animate-fade-up max-w-[92vw]">
+              <div className="flex items-center gap-2.5 px-6 py-3 rounded-full bg-gradient-to-r from-[#F39C12] to-[#FFB833] text-[#1D0C0F] font-extrabold text-sm shadow-2xl">
+                <Icon name="check" className="w-4 h-4 shrink-0" />
+                <span>{toast}</span>
+              </div>
+            </div>
+          )}
+
+          <header className="sticky top-0 z-40 bg-[#1D0C0F]/95 backdrop-blur-md border-b border-white/10">
+            <div className="max-w-7xl mx-auto px-4 sm:px-8 h-20 flex items-center justify-between gap-2">
+              <a href="#home" className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-full bg-[#F39C12] text-[#1D0C0F] flex items-center justify-center shadow-lg">
+                  <Icon name="coffee" className="w-5 h-5" />
+                </div>
+                <span className="text-lg sm:text-2xl font-extrabold tracking-tight text-white">
+                  {menu && menu.restaurant ? menu.restaurant.name : t.brand}
+                </span>
+              </a>
+              <div className="flex items-center gap-2.5">
+                {tableInfo && (
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 text-xs font-bold text-[#FFB833]">
+                    <Icon name="qr" className="w-3.5 h-3.5" />
+                    <span>{t.tableLabel} {tableInfo.table_number}</span>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={scrollToTracker}
+                  className={`hidden sm:flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-extrabold border transition ${activeOrder ? 'bg-[#F39C12]/15 border-[#F39C12] text-[#FFB833]' : 'bg-white/5 border-white/15 text-white/75'}`}
+                >
+                  {activeOrder && <span className="w-2 h-2 rounded-full bg-[#F39C12] animate-ping" />}
+                  <span>{t.myOrder}</span>
+                </button>
+                <button
+                  onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition"
+                >
+                  <Icon name="globe" className="w-3.5 h-3.5 text-[#F39C12]" />
+                  <span>{lang === 'ar' ? 'EN' : 'عربي'}</span>
+                </button>
+                <button
+                  onClick={() => setIsCartOpen(true)}
+                  className="relative flex items-center gap-2 px-4 py-2 rounded-full bg-gradient-to-r from-[#F39C12] to-[#FFB833] text-[#1D0C0F] font-extrabold text-xs sm:text-sm hover:brightness-110 transition shadow-lg shadow-[#F39C12]/25"
+                >
+                  <Icon name="bag" className="w-4 h-4" />
+                  {cartCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#1D0C0F] text-[#FFB833] text-[11px] font-bold">{cartCount}</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* Hero — compact, table-first */}
+          <section id="home" className="bg-gradient-to-b from-[#1D0C0F]/50 via-[#1D0C0F]/75 to-[#1D0C0F]/90 text-white py-10 sm:py-14 relative overflow-hidden">
+            <div className="absolute top-1/2 end-10 -translate-y-1/2 w-[320px] h-[320px] bg-[#F39C12]/15 rounded-full blur-3xl pointer-events-none" />
+            <div className="max-w-7xl mx-auto px-4 sm:px-8 text-center space-y-4 relative z-10">
+              <p className="font-script text-3xl sm:text-4xl text-[#F39C12] font-bold">{t.heroScript}</p>
+              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#FFF6E8]">{t.heroTitle}</h1>
+              <p className="text-white/75 text-sm sm:text-base max-w-xl mx-auto leading-relaxed">{t.heroSub}</p>
+              {tableInfo && (
+                <div className="inline-flex items-center gap-3 px-5 py-2.5 rounded-full bg-[#F39C12]/15 border border-[#F39C12]/40 text-sm font-extrabold text-[#FFB833]">
+                  <Icon name="qr" className="w-4 h-4" />
+                  <span>{t.tableLabel} {tableInfo.table_number}</span>
+                  <span className="text-white/60 font-bold">•</span>
+                  <span className="text-white/80 font-bold">
+                    {session && session.status === 'bill_requested' ? t.sessionBillRequested : t.sessionOpen}
+                  </span>
+                </div>
+              )}
+              {lastOrder && (
+                <p className="text-xs font-bold text-emerald-400">
+                  {t.orderNumber} {lastOrder.order_number} — {fmtCents(lastOrder.total_cents, currency)}
+                </p>
+              )}
+            </div>
+          </section>
+
+          {/* Service requests */}
+          <section className="bg-[#180A0D] border-y border-[#F39C12]/25 py-5 px-4 sm:px-8">
+            <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-center gap-2.5">
+              {[
+                { type: 'waiter', label: t.callWaiter, icon: 'bell' },
+                { type: 'water', label: t.requestWater, icon: 'coffee' },
+                { type: 'utensils', label: t.requestUtensils, icon: 'plus' },
+                { type: 'assistance', label: t.requestHelp, icon: 'bell' },
+                { type: 'bill', label: t.requestBill, icon: 'receipt' }
+              ].map(btn => {
+                const pr = pendingRequest(btn.type);
+                return (
+                  <button
+                    key={btn.type}
+                    type="button"
+                    disabled={requesting === btn.type}
+                    onClick={() => sendRequest(btn.type)}
+                    className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-extrabold border transition ${pr ? 'bg-[#F39C12]/20 border-[#F39C12] text-[#FFB833]' : 'bg-white/5 border-white/15 text-white/85 hover:border-[#F39C12]/60'}`}
+                  >
+                    <Icon name={btn.icon} className="w-4 h-4" />
+                    <span>{btn.label}</span>
+                    {pr && <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#F39C12] text-[#1D0C0F]">{t.pending}</span>}
+                    {requesting === btn.type && <span className="text-[10px]">…</span>}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setIsBillOpen(true)}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-extrabold bg-white/10 border border-white/15 text-white hover:border-[#F39C12]/60 transition"
+              >
+                <Icon name="receipt" className="w-4 h-4 text-[#F39C12]" />
+                <span>{t.billTitle}</span>
+              </button>
+            </div>
+            {myRequests.length > 0 && (
+              <div className="max-w-4xl mx-auto mt-3 flex flex-wrap justify-center gap-2">
+                {myRequests.slice(0, 5).map(r => (
+                  <span key={r.id} className="px-3 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] font-bold text-white/70">
+                    {r.type} — {r.status === 'pending' ? t.pending : r.status === 'accepted' ? t.accepted : r.status === 'in_progress' ? t.inProgress : t.completed}
+                  </span>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Live order tracker — 5 stages from the server */}
+          {activeOrder && (
+            <section id="my-order-tracker" className="bg-[#180A0D] border-b border-[#F39C12]/25 py-6 px-4 sm:px-8 animate-fade-up">
+              <div className="max-w-4xl mx-auto rounded-3xl bg-[#241216] border border-[#F39C12]/35 p-5 sm:p-6 shadow-2xl space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#F39C12] animate-ping" />
+                      <span className="text-xs font-extrabold text-[#FFB833]">
+                        {t.orderForTable} {activeOrder.id ? (sessionState && sessionState.session ? sessionState.session.table_number : '') : ''}
+                      </span>
+                      <span className="text-xs font-mono text-white/60">{t.orderNumber} {activeOrder.order_number}</span>
+                    </div>
+                    <h3 className="text-base sm:text-xl font-extrabold text-white mt-1.5">
+                      {activeOrder.status === 'served'
+                        ? (lang === 'ar' ? 'طلبك أصبح جاهزاً ويصلك الآن على طاولتك' : 'Your order is ready and heading to your table')
+                        : activeOrder.status === 'ready'
+                        ? (lang === 'ar' ? 'طلبك جاهز للتقديم' : 'Your order is ready to serve')
+                        : activeOrder.status === 'preparing'
+                        ? (lang === 'ar' ? 'الباريستا يجهّز طلبك الآن بكل عناية' : 'Our barista is crafting your order with care')
+                        : activeOrder.status === 'confirmed'
+                        ? (lang === 'ar' ? 'تم تأكيد طلبك وهو في قائمة التحضير' : 'Your order is confirmed and queued')
+                        : activeOrder.status === 'cancelled'
+                        ? (lang === 'ar' ? 'تم إلغاء هذا الطلب' : 'This order was cancelled')
+                        : (lang === 'ar' ? 'تم استلام طلبك بنجاح وفي طريقه للتحضير' : 'Order received and queued for preparation')}
+                    </h3>
+                    <p className="text-xs text-white/60 mt-1">
+                      {activeOrder.items.map(i => (lang === 'ar' ? i.product_name_ar : i.product_name_en) + ' × ' + i.qty).join(' • ')}
+                      {' — '}{fmtCents(activeOrder.total_cents, currency)}
+                    </p>
+                  </div>
+                  {myOrders.length > 1 && (
+                    <select
+                      value={activeOrder.id}
+                      onChange={(e) => setActiveOrderId(e.target.value)}
+                      className="px-3 py-1.5 rounded-full bg-[#180A0D] border border-[#F39C12]/30 text-xs font-bold text-[#FFB833] focus:outline-none"
+                    >
+                      {myOrders.map(mo => (
+                        <option key={mo.id} value={mo.id} className="bg-[#18110C] text-white">
+                          {t.orderNumber} {mo.order_number} ({mo.status})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <div className="grid grid-cols-5 gap-2 sm:gap-3 text-xs">
+                  {STAGES.map((stage, i) => {
+                    const reached = stageIndex(activeOrder.status) >= i && activeOrder.status !== 'cancelled';
+                    const label = { new: t.received, confirmed: t.confirmed, preparing: t.preparing, ready: t.ready, served: t.served }[stage];
+                    return (
+                      <div key={stage} className="space-y-2 text-center">
+                        <div className={`h-1.5 rounded-full transition-all duration-500 ${reached ? 'bg-[#F39C12]' : 'bg-white/10'}`} />
+                        <div className={`font-bold text-[10px] sm:text-xs ${reached ? 'text-[#FFB833]' : 'text-white/45'}`}>{label}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Menu */}
+          <section id="menu" className="text-white py-16 sm:py-20">
+            <div className="max-w-7xl mx-auto px-4 sm:px-8">
+              <div className="text-center mb-10">
+                <h2 className="text-2xl sm:text-4xl font-extrabold tracking-wide uppercase text-[#FFF6E8]">{t.menuTitle}</h2>
+                <div className="w-20 h-1 bg-gradient-to-r from-[#F39C12] to-[#FFB833] mx-auto mt-3 rounded-full" />
+                <p className="text-white/65 text-xs sm:text-sm mt-3 max-w-xl mx-auto">{t.menuSubtitle}</p>
+              </div>
+
+              <div className="max-w-5xl mx-auto mb-12 space-y-6">
+                <div className="relative max-w-md mx-auto">
+                  <div className={`absolute inset-y-0 ${lang === 'ar' ? 'right-4' : 'left-4'} flex items-center pointer-events-none text-[#F39C12]`}>
+                    <Icon name="search" className="w-4 h-4" />
+                  </div>
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={t.searchPlaceholder}
+                    className={`w-full ${lang === 'ar' ? 'pr-11 pl-4' : 'pl-11 pr-4'} py-3 rounded-full bg-[#2B2B2B] border border-white/10 text-sm text-white placeholder-white/45 focus:outline-none focus:border-[#F39C12] transition`}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
+                  <button
+                    onClick={() => setActiveCategory('all')}
+                    className={`inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-full text-xs sm:text-sm font-bold transition-all ${activeCategory === 'all' ? 'bg-gradient-to-r from-[#F39C12] to-[#FFB833] text-[#1D0C0F] shadow-lg shadow-[#F39C12]/40' : 'bg-[#2B2B2B] text-white/85 border border-white/5'}`}
+                  >
+                    <span>✨</span><span>{t.allCategories}</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${activeCategory === 'all' ? 'bg-[#1D0C0F]/20 text-[#1D0C0F]' : 'bg-white/10 text-white/70'}`}>{getCategoryCount('all')}</span>
+                  </button>
+                  {categories.map(cat => {
+                    const active = activeCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        onClick={() => setActiveCategory(cat.id)}
+                        className={`inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-full text-xs sm:text-sm font-bold transition-all ${active ? 'bg-gradient-to-r from-[#F39C12] to-[#FFB833] text-[#1D0C0F] shadow-lg shadow-[#F39C12]/40' : 'bg-[#2B2B2B] text-white/85 border border-white/5'}`}
+                      >
+                        <span>{cat.icon || '•'}</span>
+                        <span>{lang === 'ar' ? cat.name_ar : cat.name_en}</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${active ? 'bg-[#1D0C0F]/20 text-[#1D0C0F]' : 'bg-white/10 text-white/70'}`}>{getCategoryCount(cat.id)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="text-center text-xs text-white/50 font-semibold">
+                  {t.showingCount} <span className="text-[#F39C12] font-extrabold">{filteredProducts.length}</span> {t.itemsWord}
+                </div>
+              </div>
+
+              {filteredProducts.length === 0 ? (
+                <div className="text-center py-16 text-white/50 text-sm">
+                  {lang === 'ar' ? 'لا توجد أصناف مطابقة لبحثك.' : 'No items match your search.'}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-12">
+                  {filteredProducts.map((item) => {
+                    const unavailable = item.is_available === false;
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={() => openProductModal(item)}
+                        className={`group ${unavailable ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:-translate-y-1.5 hover:border-[#F39C12]/45'} flex flex-col items-center text-center p-6 rounded-3xl bg-[#272727]/75 border border-white/5 transition-all duration-300 shadow-xl shadow-black/20`}
+                      >
+                        <div className="relative w-48 h-48 sm:w-52 sm:h-52 mb-6">
+                          <div className="w-full h-full rounded-full overflow-hidden shadow-2xl shadow-black/60 ring-4 ring-white/5 group-hover:ring-[#F39C12]/50 transition-all duration-500">
+                            {item.image_url ? (
+                              <img src={item.image_url} alt={lang === 'ar' ? item.name_ar : item.name_en} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700" loading="lazy" />
+                            ) : (
+                              <div className="w-full h-full bg-[#1D0C0F] flex items-center justify-center text-[#F39C12]"><Icon name="coffee" className="w-12 h-12" /></div>
+                            )}
+                          </div>
+                          <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-4 py-1 rounded-full bg-[#F39C12] text-[#1D0C0F] font-extrabold text-sm shadow-lg whitespace-nowrap">
+                            {fmtCents(item.price_cents, currency)}
+                          </div>
+                          {unavailable ? (
+                            <span className="absolute top-1 end-1 px-3 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-extrabold shadow-md">{t.unavailable}</span>
+                          ) : item.tag && (
+                            <span className="absolute top-1 end-1 px-3 py-0.5 rounded-full bg-[#1D0C0F] border border-[#F39C12]/50 text-[#FFB833] text-[10px] font-extrabold shadow-md">
+                              {item.tag === 'bestseller' ? (lang === 'ar' ? '🔥 ' + t.bestseller : '🔥 ' + t.bestseller) : (lang === 'ar' ? '✨ ' + t.newTag : '✨ ' + t.newTag)}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-lg sm:text-xl font-extrabold text-white group-hover:text-[#F39C12] transition-colors mb-2">
+                          {lang === 'ar' ? item.name_ar : item.name_en}
+                        </h3>
+                        <p className="text-xs sm:text-sm text-white/70 max-w-xs leading-relaxed mb-5 line-clamp-2">
+                          {lang === 'ar' ? item.desc_ar : item.desc_en}
+                        </p>
+                        {item.allergens && item.allergens.length > 0 && (
+                          <p className="text-[11px] text-white/45 mb-3">
+                            {lang === 'ar' ? 'مسببات الحساسية: ' : 'Allergens: '}{item.allergens.join(', ')}
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          disabled={unavailable}
+                          onClick={(e) => { e.stopPropagation(); openProductModal(item); }}
+                          className="mt-auto inline-flex items-center gap-1.5 px-6 py-2.5 rounded-full border border-[#F39C12]/60 text-[#F39C12] group-hover:bg-[#F39C12] group-hover:text-[#1D0C0F] font-bold text-xs transition disabled:opacity-50"
+                        >
+                          <Icon name="plus" className="w-3.5 h-3.5" />
+                          <span>{unavailable ? t.unavailable : t.addBtn}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+
+          <footer className="bg-[#1D0C0F] text-white py-10 border-t border-white/10">
+            <div className="max-w-6xl mx-auto px-4 sm:px-8 text-center space-y-3">
+              <p className="text-sm font-bold text-[#F39C12]">{menu && menu.restaurant ? menu.restaurant.name : t.brand}</p>
+              <p className="text-xs text-white/60">
+                {menu && menu.branch ? (menu.branch.address || t.addressVal) : t.addressVal}
+                {' • '}
+                {menu && menu.branch ? (menu.branch.phone || '') : ''}
+              </p>
+              <p className="text-xs text-white/60">{t.hoursVal}</p>
+              <p className="text-[11px] text-white/40 pt-3 border-t border-white/10">{t.demoNote}</p>
+            </div>
+          </footer>
+
+          {/* Floating cart bar */}
+          {cartCount > 0 && !isCartOpen && (
+            <div className="fixed bottom-5 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-md z-40 animate-fade-up">
+              <button
+                onClick={() => setIsCartOpen(true)}
+                className="w-full flex items-center justify-between px-6 py-4 rounded-full bg-gradient-to-r from-[#F39C12] to-[#FFB833] text-[#1D0C0F] font-extrabold shadow-2xl shadow-black/50 hover:brightness-110 transition"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="w-7 h-7 rounded-full bg-[#1D0C0F] text-[#FFB833] flex items-center justify-center text-xs font-bold">{cartCount}</span>
+                  <span className="text-sm">{t.cartTitle}</span>
+                </div>
+                <span className="text-base">{fmtCents(cartTotalCents, currency)}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Product customization modal — variations + option groups from server */}
+          {selectedProduct && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+              <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl bg-[#262626] border border-white/10 text-white shadow-2xl animate-fade-up">
+                <div className="relative p-6 pb-4 bg-[#1D0C0F] flex items-center gap-4">
+                  {selectedProduct.image_url && (
+                    <img src={selectedProduct.image_url} alt="" className="w-20 h-20 rounded-full object-cover border-2 border-[#F39C12] shrink-0" />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <h3 className="text-lg font-extrabold text-white">{lang === 'ar' ? selectedProduct.name_ar : selectedProduct.name_en}</h3>
+                    <p className="text-xs text-white/70 line-clamp-2 mt-1">{lang === 'ar' ? selectedProduct.desc_ar : selectedProduct.desc_en}</p>
+                  </div>
+                  <button onClick={() => setSelectedProduct(null)} className="p-2 rounded-full bg-white/10 hover:bg-white/20 shrink-0">
+                    <Icon name="x" className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="p-6 space-y-5 text-xs">
+                  {(selectedProduct.variations || []).length > 0 && (
+                    <div>
+                      <label className="block font-bold text-[#F39C12] mb-2">{t.sizeLabel}</label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(selectedProduct.variations || []).filter(v => v.is_available !== false).map(v => (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => setVariationId(v.id)}
+                            className={`py-2.5 px-3 rounded-2xl border font-bold transition ${variationId === v.id ? 'border-[#F39C12] bg-[#F39C12]/20 text-[#FFB833]' : 'border-white/10 bg-[#1E1E1E]'}`}
+                          >
+                            <div>{lang === 'ar' ? v.name_ar : v.name_en}</div>
+                            <div className="text-[10px] opacity-70">
+                              {Number(v.price_delta_cents || 0) === 0 ? '—' : '+' + fmtCents(v.price_delta_cents, currency)}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {(selectedProduct.option_groups || []).map(g => (
+                    <div key={g.id}>
+                      <label className="block font-bold text-[#F39C12] mb-2">
+                        {lang === 'ar' ? g.name_ar : g.name_en}
+                        {(g.is_required || Number(g.min_select || 0) > 0) && <span className="text-red-400"> *</span>}
+                        <span className="text-white/45 font-normal"> ({lang === 'ar' ? 'اختر حتى ' : 'up to '}{g.max_select})</span>
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(g.options || []).filter(o => o.is_available !== false).map(o => {
+                          const checked = (selectedOptions[g.id] || []).includes(o.id);
+                          return (
+                            <button
+                              key={o.id}
+                              type="button"
+                              onClick={() => toggleOption(g, o)}
+                              className={`p-2.5 rounded-2xl border flex items-center justify-between font-bold transition ${checked ? 'border-[#F39C12] bg-[#F39C12]/20 text-[#FFB833]' : 'border-white/10 bg-[#1E1E1E]'}`}
+                            >
+                              <span>{lang === 'ar' ? o.name_ar : o.name_en}</span>
+                              <span>+{fmtCents(o.price_delta_cents, currency)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+
+                  {optError && <p className="text-[11px] text-red-400 font-bold">{optError}</p>}
+
+                  <div>
+                    <label className="block font-bold text-[#F39C12] mb-1.5">{t.notesLabel}</label>
+                    <input
+                      type="text"
+                      value={notes}
+                      onChange={e => setNotes(e.target.value)}
+                      placeholder={t.notesPlaceholder}
+                      className="w-full px-4 py-2.5 rounded-2xl bg-[#1E1E1E] border border-white/10 focus:outline-none focus:border-[#F39C12]"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-3 pt-2">
+                    <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-full bg-[#1E1E1E] border border-white/10">
+                      <button type="button" onClick={() => setQty(Math.max(1, qty - 1))} className="text-[#F39C12]"><Icon name="minus" className="w-4 h-4" /></button>
+                      <span className="font-extrabold text-sm w-4 text-center">{qty}</span>
+                      <button type="button" onClick={() => setQty(Math.min(99, qty + 1))} className="text-[#F39C12]"><Icon name="plus" className="w-4 h-4" /></button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={addToCart}
+                      className="flex-1 py-3.5 px-5 rounded-full bg-gradient-to-r from-[#F39C12] to-[#FFB833] text-[#1D0C0F] font-extrabold text-sm flex items-center justify-between hover:brightness-110 transition"
+                    >
+                      <span>{t.addToCart}</span>
+                      <span>{fmtCents(modalUnitCents * qty, currency)}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Cart drawer — draft only, server re-prices on submit */}
+          {isCartOpen && (
+            <div className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-sm">
+              <div className="w-full max-w-md h-full bg-[#212121] text-white flex flex-col justify-between border-s border-white/10 animate-fade-up">
+                <div className="p-5 bg-[#1D0C0F] flex items-center justify-between border-b border-white/10">
+                  <div className="flex items-center gap-2">
+                    <Icon name="bag" className="w-5 h-5 text-[#F39C12]" />
+                    <h3 className="font-extrabold text-base">{t.cartTitle} ({t.tableLabel} {tableInfo ? tableInfo.table_number : ''})</h3>
+                  </div>
+                  <button onClick={() => setIsCartOpen(false)} className="p-2 rounded-full bg-white/10"><Icon name="x" className="w-4 h-4" /></button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-5 space-y-3.5">
+                  {cart.length === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center text-center opacity-60">
+                      <Icon name="coffee" className="w-12 h-12 text-[#F39C12] mb-2" />
+                      <p className="font-bold">{t.emptyCart}</p>
+                      <p className="text-xs mt-1">{t.emptyCartSub}</p>
+                    </div>
+                  ) : (
+                    cart.map(entry => {
+                      const p = productById[entry.productId];
+                      if (!p) return null;
+                      const variation = (p.variations || []).find(v => v.id === entry.variationId);
+                      const optNames = (entry.optionIds || []).map(oid => {
+                        for (const g of (p.option_groups || [])) {
+                          const o = (g.options || []).find(oo => oo.id === oid);
+                          if (o) return lang === 'ar' ? o.name_ar : o.name_en;
+                        }
+                        return '';
+                      }).filter(Boolean);
+                      return (
+                        <div key={entry.key} className="p-3.5 rounded-2xl bg-[#2B2B2B] flex items-center gap-3.5">
+                          {p.image_url && <img src={p.image_url} alt="" className="w-14 h-14 rounded-full object-cover shrink-0" />}
+                          <div className="flex-1 min-w-0">
+                            <div className="flex justify-between items-start gap-2">
+                              <h4 className="font-bold text-sm truncate">{lang === 'ar' ? p.name_ar : p.name_en}</h4>
+                              <button onClick={() => setCart(prev => prev.filter(c => c.key !== entry.key))} className="text-red-400 hover:text-red-500 shrink-0">
+                                <Icon name="trash" className="w-4 h-4" />
+                              </button>
+                            </div>
+                            <p className="text-[11px] text-white/60">
+                              {variation ? (lang === 'ar' ? variation.name_ar : variation.name_en) : ''}
+                              {optNames.length > 0 && ` • +${optNames.join(', ')}`}
+                              {entry.notes ? ` • "${entry.notes}"` : ''}
+                            </p>
+                            <div className="flex justify-between items-center mt-2">
+                              <span className="text-[#F39C12] font-extrabold text-sm">{fmtCents(lineUnitCents(entry) * entry.qty, currency)}</span>
+                              <span className="flex items-center gap-2 text-xs bg-white/10 px-2 py-1 rounded-full">
+                                <button type="button" onClick={() => setCart(prev => prev.map(c => c.key === entry.key ? { ...c, qty: Math.max(1, c.qty - 1) } : c))} className="text-[#F39C12] font-extrabold">−</button>
+                                <span>× {entry.qty}</span>
+                                <button type="button" onClick={() => setCart(prev => prev.map(c => c.key === entry.key ? { ...c, qty: Math.min(99, c.qty + 1) } : c))} className="text-[#F39C12] font-extrabold">+</button>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {cart.length > 0 && (
+                  <div className="p-5 bg-[#1D0C0F] border-t border-white/10 space-y-3">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={promoCode}
+                        onChange={e => setPromoCode(e.target.value)}
+                        placeholder={t.promoPlaceholder}
+                        className="flex-1 px-4 py-2 rounded-full bg-white/10 text-xs focus:outline-none"
+                      />
+                      <button type="button" onClick={() => showToast(t.promoNote)} className="px-4 py-2 rounded-full bg-[#F39C12]/20 text-[#F39C12] font-bold text-xs hover:bg-[#F39C12] hover:text-[#1D0C0F] transition">
+                        {t.applyBtn}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-white/50">{t.promoNote}</p>
+                    <div className="space-y-1 text-sm">
+                      <div className="flex justify-between text-white/75"><span>{t.subtotal}</span><span>{fmtCents(cartSubtotalCents, currency)}</span></div>
+                      {taxPercent > 0 && <div className="flex justify-between text-white/75"><span>{t.tax} ({taxPercent}%)</span><span>{fmtCents(cartTaxCents, currency)}</span></div>}
+                      {servicePercent > 0 && <div className="flex justify-between text-white/75"><span>{t.service} ({servicePercent}%)</span><span>{fmtCents(cartServiceCents, currency)}</span></div>}
+                      {promoCode.trim() && <div className="flex justify-between text-white/75"><span>{t.discountServer}</span><span>—</span></div>}
+                      <div className="flex justify-between text-base font-extrabold pt-1 border-t border-white/10">
+                        <span>{t.total}</span>
+                        <span className="text-[#F39C12]">{fmtCents(cartTotalCents, currency)}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={submitOrder}
+                      disabled={submitting}
+                      className="w-full py-3.5 rounded-full bg-[#F39C12] text-[#1D0C0F] font-extrabold text-sm hover:bg-[#FFB833] transition disabled:opacity-60"
+                    >
+                      {submitting ? '…' : t.confirmOrder}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Session bill modal */}
+          {isBillOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+              <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl bg-[#262626] border border-white/10 text-white shadow-2xl animate-fade-up">
+                <div className="p-6 bg-[#1D0C0F] flex items-center justify-between border-b border-white/10">
+                  <h3 className="font-extrabold text-base flex items-center gap-2">
+                    <Icon name="receipt" className="w-5 h-5 text-[#F39C12]" />
+                    {t.billTitle} — {t.tableLabel} {tableInfo ? tableInfo.table_number : ''}
+                  </h3>
+                  <button onClick={() => setIsBillOpen(false)} className="p-2 rounded-full bg-white/10"><Icon name="x" className="w-4 h-4" /></button>
+                </div>
+                <div className="p-6 space-y-4 text-sm">
+                  {(!sessionState || !sessionState.orders || sessionState.orders.length === 0) ? (
+                    <p className="text-white/60 text-center py-6">{t.noActiveOrder}</p>
+                  ) : (
+                    sessionState.orders.filter(o => o.status !== 'cancelled').map(o => (
+                      <div key={o.id} className="rounded-2xl bg-[#1E1E1E] border border-white/10 p-4 space-y-2">
+                        <div className="flex justify-between font-extrabold">
+                          <span>{t.orderNumber} {o.order_number}</span>
+                          <span className="text-[#F39C12]">{fmtCents(o.total_cents, currency)}</span>
+                        </div>
+                        {o.items.map(i => (
+                          <div key={i.id} className="flex justify-between text-xs text-white/75">
+                            <span>{lang === 'ar' ? i.product_name_ar : i.product_name_en} × {i.qty}</span>
+                            <span>{fmtCents(i.unit_price_cents * i.qty, currency)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ))
+                  )}
+                  {sessionState && sessionState.totals && (
+                    <div className="space-y-1 pt-3 border-t border-white/10">
+                      <div className="flex justify-between text-white/75"><span>{t.subtotal}</span><span>{fmtCents(sessionState.totals.subtotal_cents, currency)}</span></div>
+                      {Number(sessionState.totals.discount_cents || 0) > 0 && (
+                        <div className="flex justify-between text-emerald-400"><span>{t.discountServer}</span><span>−{fmtCents(sessionState.totals.discount_cents, currency)}</span></div>
+                      )}
+                      {Number(sessionState.totals.tax_cents || 0) > 0 && (
+                        <div className="flex justify-between text-white/75"><span>{t.tax}</span><span>{fmtCents(sessionState.totals.tax_cents, currency)}</span></div>
+                      )}
+                      {Number(sessionState.totals.service_cents || 0) > 0 && (
+                        <div className="flex justify-between text-white/75"><span>{t.service}</span><span>{fmtCents(sessionState.totals.service_cents, currency)}</span></div>
+                      )}
+                      <div className="flex justify-between text-base font-extrabold pt-1">
+                        <span>{t.total}</span>
+                        <span className="text-[#F39C12]">{fmtCents(sessionState.totals.total_cents, currency)}</span>
+                      </div>
+                    </div>
+                  )}
+                  <p className="text-xs text-white/50 text-center">{t.billNote}</p>
+                  {menu && menu.restaurant && Array.isArray(menu.restaurant.payment_methods) && (
+                    <p className="text-xs text-center text-[#FFB833] font-bold">
+                      {menu.restaurant.payment_methods.join(' • ')}
+                    </p>
+                  )}
+                  <button onClick={() => setIsBillOpen(false)} className="w-full py-3 rounded-full bg-[#F39C12] text-[#1D0C0F] font-extrabold text-sm">
+                    {t.close}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>

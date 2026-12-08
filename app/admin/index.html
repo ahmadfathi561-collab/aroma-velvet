@@ -1,0 +1,2343 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aroma &amp; Velvet | لوحة التحكم - Admin</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Caveat:wght@600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            arabic: ['Cairo', 'sans-serif'],
+            sans: ['Plus Jakarta Sans', 'Cairo', 'sans-serif'],
+            serif: ['Playfair Display', 'serif'],
+            script: ['Caveat', 'Cairo', 'cursive']
+          }
+        }
+      }
+    }
+  </script>
+
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- Supabase (anon key only, from app/shared/config.js) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- QR code generator (browser-side only, for the QR tab). If this CDN
+       fails to load, the QR tab shows the plain URL instead of a fake QR. -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+  <!-- Absolute paths from the aroma-velvet root, so the page also works
+       when opened as app/admin or app/admin/ (no trailing index.html).
+       Relative ../shared/... broke in that case (404) — same lesson as
+       the customer app (2026-11-30). -->
+  <script src="../shared/config.js"></script>
+  <script src="../shared/supabase-client.js"></script>
+
+  <style>
+    * { scroll-behavior: smooth; }
+    body { overflow-x: hidden; background-color: #212121; color: #ffffff; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #181818; }
+    ::-webkit-scrollbar-thumb { background: #F39C12; border-radius: 9999px; }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(18px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-up { animation: fadeUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinner { width: 44px; height: 44px; border-radius: 9999px; border: 4px solid rgba(243,156,18,0.25); border-top-color: #F39C12; animation: spin 0.9s linear infinite; }
+    input, select { color-scheme: dark; }
+    /* Print: only the QR grid prints, on white, one card per table. */
+    @media print {
+      body { background: #fff !important; }
+      body * { color: #000 !important; border-color: #ccc !important; }
+      header, footer, .no-print { display: none !important; }
+      main { padding: 0 !important; }
+      .qr-card { break-inside: avoid; page-break-inside: avoid; background: #fff !important; box-shadow: none !important; }
+      .receipt-sheet { break-inside: avoid; page-break-inside: avoid; background: #fff !important; color: #000 !important; box-shadow: none !important; }
+    }
+  </style>
+</head>
+<body class="bg-[#212121] text-white antialiased selection:bg-[#F39C12] selection:text-[#1D0C0F]">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef, useCallback } = React;
+
+    // ------------------------------------------------------------------
+    // No browser persistent storage is used as a database anywhere in
+    // this file. The only sessionStorage key is the language preference.
+    // All data (orders, tables, products, requests, stats) comes from
+    // Supabase via the admin_* RPCs in 004_admin_rpc.sql, and every
+    // mutation is a real RPC call — no fake buttons, no demo data.
+    // Auth: Supabase Auth (email + password). The admin client keeps its
+    // session in sessionStorage only (auth.storage = sessionStorage),
+    // never in localStorage.
+    // ------------------------------------------------------------------
+
+    const Icon = ({ name, className = "w-5 h-5" }) => {
+      const icons = {
+        coffee: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M17 8h1a4 4 0 110 8h-1M3 8h14v9a4 4 0 01-4 4H7a4 4 0 01-4-4V8zm3-4v2m4-2v2m4-2v2" />,
+        globe: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />,
+        check: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.4" d="M5 13l4 4L19 7" />,
+        x: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M6 18L18 6M6 6l12 12" />,
+        bell: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0" />,
+        receipt: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M9 12h6m-6 4h6M9 8h6M5 3h14a1 1 0 011 1v17l-2.5-1.5L15 21l-2.5-1.5L10 21l-2.5-1.5L5 21V4a1 1 0 011-1z" />,
+        clock: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />,
+        logout: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />,
+        refresh: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M4 4v5h5M20 20v-5h-5M20 9A8 8 0 005.6 5.6L4 7m0 8a8 8 0 0014.4 3.4L20 17" />,
+        grid: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />,
+        list: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />,
+        table: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M3 10h18M3 6h18M3 14h18M3 18h18M7 6v12M11 6v12M15 6v12" />,
+        menu: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M4 6h16M4 12h16M4 18h16" />,
+        money: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M12 8c-1.65 0-3 .9-3 2s1.35 2 3 2 3 .9 3 2-1.35 2-3 2m0-8c.55 0 1 .45 1 1m-1-3v2m0 10v2M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />,
+        qr: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM20 14v1M14 20h3M20 20v1" />,
+        pot: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M4 11h16M6 11v5a2 2 0 002 2h8a2 2 0 002-2v-5M9 7h6M9 11V7m6 4V7" />,
+        sliders: (<><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M4 7h16M4 12h16M4 17h16" /><circle cx="9" cy="7" r="2.2" /><circle cx="15" cy="12" r="2.2" /><circle cx="7" cy="17" r="2.2" /></>)
+      };
+      return (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          {icons[name] || null}
+        </svg>
+      );
+    };
+
+    const ORDER_FLOW = ['new', 'confirmed', 'preparing', 'ready', 'served'];
+    // Next allowed transitions per order status (matches 004_admin_rpc.sql).
+    const ORDER_NEXT = {
+      new: ['confirmed', 'cancelled'],
+      confirmed: ['preparing', 'cancelled'],
+      preparing: ['ready', 'cancelled'],
+      ready: ['served', 'cancelled'],
+      served: [],
+      cancelled: []
+    };
+    const REQUEST_NEXT = {
+      pending: ['accepted', 'cancelled'],
+      accepted: ['in_progress', 'cancelled'],
+      in_progress: ['completed', 'cancelled'],
+      completed: [],
+      cancelled: []
+    };
+    const ORDER_STATUSES = ['new', 'confirmed', 'preparing', 'ready', 'served', 'cancelled'];
+    // Item-level flow (KDS): new -> preparing -> ready -> served, plus
+    // cancel from any live item status (matches 009_kds.sql).
+    const ITEM_NEXT = {
+      new: ['preparing', 'cancelled'],
+      preparing: ['ready', 'cancelled'],
+      ready: ['served', 'cancelled'],
+      served: [],
+      cancelled: []
+    };
+    // KDS gate (2026-12-02): an item action is only offered when the
+    // order has reached the matching stage, so the item buttons and the
+    // order button can never disagree. Cancel is always allowed.
+    function kdsItemNext(orderStatus, itemStatus) {
+      return (ITEM_NEXT[itemStatus] || []).filter((next) => {
+        if (next === 'cancelled') return true;
+        if (next === 'preparing') return orderStatus === 'confirmed' || orderStatus === 'preparing' || orderStatus === 'ready';
+        if (next === 'ready') return orderStatus === 'preparing' || orderStatus === 'ready';
+        if (next === 'served') return orderStatus === 'ready';
+        return false;
+      });
+    }
+    // Role-based landing section (one hub, one login): kitchen staff
+    // land on the kitchen board, cashiers on the cashier, waiters on
+    // the orders list (so ready orders are the first thing they see),
+    // everyone else on the overview.
+    function landingTabForRole(role) {
+      if (role === 'kitchen' || role === 'barista') return 'kitchen';
+      if (role === 'cashier') return 'cashier';
+      if (role === 'waiter') return 'orders';
+      return 'overview';
+    }
+    function elapsedMins(iso, nowMs) {
+      const d = Math.floor(((nowMs || Date.now()) - new Date(iso).getTime()) / 60000);
+      return d < 0 || !isFinite(d) ? 0 : d;
+    }
+
+    const DEMO_ADMIN_EMAIL = 'owner@aroma-velvet.demo';
+
+    const T = {
+      ar: {
+        brand: 'أروما آند فيلفيت',
+        adminTitle: 'لوحة التحكم',
+        loginTitle: 'تسجيل دخول الموظفين',
+        loginSub: 'ادخل ببريدك وكلمة السر اللي اتعملوا ليك في Supabase Authentication. الحساب لازم يكون مربوط بملف موظف (staff_profiles) عشان تقدر تدخل.',
+        email: 'البريد الإلكتروني',
+        password: 'كلمة السر',
+        loginBtn: 'تسجيل الدخول',
+        demoAccount: 'حساب Demo الافتراضي',
+        autofillEmail: 'إدخال تلقائي',
+        loggingIn: 'جاري تسجيل الدخول...',
+        logout: 'تسجيل الخروج',
+        notStaff: 'الحساب ده مش مربوط بملف موظف نشط. راجع خطوات الإعداد في docs/ADMIN-SETUP.md.',
+        setupTitle: 'الخادم غير مهيأ بعد',
+        setupText: 'لم يتم إدخال بيانات اتصال Supabase بعد. انسخ app/shared/config.example.js إلى app/shared/config.js وأدخل SUPABASE_URL و SUPABASE_ANON_KEY.',
+        loading: 'جاري التحميل...',
+        retry: 'إعادة المحاولة',
+        refresh: 'تحديث',
+        autoRefresh: 'تحديث تلقائي كل 5 ثوانٍ',
+        todayRevenue: 'إيراد اليوم',
+        todayOrders: 'طلبات اليوم',
+        openOrders: 'طلبات مفتوحة',
+        occupiedTables: 'طاولات مشغولة',
+        pendingRequests: 'طلبات خدمة معلقة',
+        tabOrders: 'الطلبات',
+        tabTables: 'الطاولات',
+        tabMenu: 'المنيو',
+        tabRequests: 'طلبات الخدمة',
+        tabQr: 'رموز QR',
+        tabOverview: 'نظرة عامة',
+        tabKitchen: 'المطبخ',
+        tabSettings: 'الإعدادات',
+        tabCashier: 'الكاشير',
+        cashierTitle: 'الكاشير والفواتير',
+        cashierSub: 'فواتير الطاولات المفتوحة. سجّل الدفعات على الفاتورة، ولما تكتمل اطبع الإيصال وبعدها جهّز الطاولة لعميل جديد.',
+        cashierNoBills: 'لا توجد فواتير مفتوحة حالياً.',
+        cashierBack: 'رجوع للفواتير',
+        cashierOrders: 'الطلبات',
+        cashierPayments: 'الدفعات المسجلة',
+        cashierNoPayments: 'لم تُسجَّل دفعات بعد.',
+        cashierPayTitle: 'تسجيل دفعة',
+        payMethod: 'طريقة الدفع',
+        payAmount: 'المبلغ (جنيه)',
+        payNote: 'ملاحظة (اختياري)',
+        recordPayment: 'تسجيل الدفعة',
+        paymentRecorded: 'تم تسجيل الدفعة.',
+        billPaid: 'الفاتورة مدفوعة بالكامل.',
+        remaining: 'المتبقي',
+        paid: 'المدفوع',
+        printReceipt: 'طباعة الإيصال',
+        cashierShift: 'الوردية',
+        shiftNoOpen: 'لا توجد وردية مفتوحة — افتح وردية لتتبع النقدية.',
+        shiftOpen: 'وردية مفتوحة',
+        openingCash: 'نقدية بداية الوردية (جنيه)',
+        actualCash: 'النقدية الفعلية في الدرج عند الإغلاق (جنيه)',
+        expectedCash: 'النقدية المتوقعة في الدرج',
+        openShift: 'فتح وردية',
+        closeShift: 'إغلاق الوردية',
+        shiftOpened: 'تم فتح الوردية.',
+        shiftClosed: 'تم إغلاق الوردية.',
+        shiftInvalidCash: 'اكتب مبلغ نقدية صحيح (0 أو أكثر).',
+        cashierInvalidAmount: 'اكتب مبلغ صحيح أكبر من صفر ولا يتجاوز المتبقي.',
+        cashierOpenBills: 'فواتير مفتوحة',
+        cashierOutstanding: 'المتبقي الكلي',
+        cashierCollected: 'المحصّل',
+        cashierFullAmount: 'المتبقي كاملاً',
+        cashierHalfAmount: 'النصف',
+        methodCash: 'نقدي',
+        methodCard: 'بطاقة',
+        methodExternalPos: 'شبكة / POS خارجي',
+        methodWallet: 'محفظة',
+        methodOther: 'أخرى',
+        subtotal: 'المجموع الفرعي',
+        discount: 'الخصم',
+        tax: 'الضريبة',
+        service: 'رسوم الخدمة',
+        cashierPaidBadge: 'مدفوعة',
+        cashierOpenBadge: 'فاتورة مفتوحة',
+        receiptNo: 'إيصال رقم',
+        kitchenTitle: 'شاشة المطبخ',
+        kitchenMode: 'وضع مطبخ',
+        exitKitchenMode: 'خروج من وضع المطبخ',
+        kitchenAllStations: 'كل المحطات',
+        kitchenNoOrders: 'لا توجد طلبات حية في المطبخ حالياً.',
+        kdsConfirmFirst: 'أكّد الطلب أولاً من زرار التأكيد.',
+        readyToServe: 'جاهز للتسليم — ودّيه للطاولة',
+        kitchenLive: 'طلب حي',
+        kitchenLivePlural: 'طلبات حية',
+        elapsedMin: 'دقيقة',
+        recentOrders: 'أحدث الطلبات',
+        recentRequests: 'طلبات خدمة معلقة',
+        viewAll: 'عرض الكل',
+        settingsTitle: 'إعدادات المطعم',
+        settingsSub: 'الضريبة ورسوم الخدمة والعملة بتتطبق على الطلبات الجديدة. التعديل متاح لصاحب المطعم والمدير فقط.',
+        taxPercent: 'الضريبة %',
+        servicePercent: 'رسوم الخدمة %',
+        currencyLabel: 'العملة',
+        receiptFooter: 'سطر الإيصال',
+        settingsSaved: 'تم حفظ الإعدادات.',
+        settingsNotAllowed: 'التعديل متاح لصاحب المطعم والمدير فقط.',
+        settingsInvalid: 'اكتب أرقام صحيحة: الضريبة ورسوم الخدمة من 0 إلى 100، والعملة 3 حروف.',
+        noStationTag: 'بدون محطة',
+        qrTitle: 'رموز QR للطاولات',
+        qrSub: 'امسح الرمز بكاميرا الهاتف لفتح منيو الطاولة مباشرة. الرمز يشفر عنوان الموقع الحالي، فهو يعمل على localhost الآن وعلى الدومين الحقيقي بعد النشر. اطبع الصفحة وعلّق كل رمز على طاولته.',
+        qrPrint: 'طباعة',
+        qrCopy: 'نسخ الرابط',
+        qrCopied: 'تم النسخ',
+        qrNoToken: 'لا يوجد رمز QR لهذه الطاولة بعد.',
+        qrNoTokens: 'الطاولات دي لسه مفيهاش رموز QR — شغّل ملف 006_admin_qr.sql في SQL Editor وبعدها حدّث الصفحة.',
+        qrLibFailed: 'تعذّر تحميل مكتبة QR من الإنترنت. الرابط موجود تحت كل طاولة ويمكن نسخه وفتحه يدوياً.',
+        qrScanHint: 'امسح بكاميرا هاتفك',
+        allStatuses: 'كل الحالات',
+        orderNumber: 'طلب رقم',
+        tableLabel: 'طاولة',
+        total: 'الإجمالي',
+        createdAt: 'وقت الطلب',
+        items: 'الأصناف',
+        noOrders: 'لا توجد طلبات مطابقة حالياً.',
+        noTables: 'لا توجد طاولات في هذا الفرع.',
+        noProducts: 'لا توجد منتجات في هذا الفرع.',
+        noRequests: 'لا توجد طلبات خدمة حالياً.',
+        available: 'متاح',
+        unavailable: 'غير متاح',
+        addProduct: 'إضافة منتج',
+        editProduct: 'تعديل',
+        addCategory: 'إضافة تصنيف',
+        save: 'حفظ',
+        deleteBtn: 'حذف',
+        confirmDelete: 'تأكيد الحذف',
+        confirmDeleteOrder: 'حذف هذا الطلب نهائياً؟ لا يمكن التراجع.',
+        confirmDeleteRequest: 'حذف طلب الخدمة ده نهائياً؟ لا يمكن التراجع.',
+        confirmDeleteProduct: 'حذف هذا المنتج نهائياً؟ لا يمكن التراجع.',
+        resetTableBtn: 'الطاولة جاهزة لعميل جديد',
+        resetTableConfirm: 'إنهاء جلسة الطاولة دي وتجهيزها لعميل جديد؟',
+        priceEgp: 'السعر (جنيه)',
+        categoryLabel: 'التصنيف',
+        stationLabel: 'محطة التحضير',
+        noStation: 'بدون محطة',
+        nameAr: 'الاسم بالعربي',
+        nameEn: 'الاسم بالإنجليزي',
+        descAr: 'الوصف بالعربي',
+        descEn: 'الوصف بالإنجليزي',
+        imageUrl: 'رابط الصورة (اختياري)',
+        uploadImage: 'رفع صورة من الجهاز',
+        uploadHint: 'أو الصق رابط صورة في الخانة اللي فوق. الصورة المرفوعة بتحفظ على Supabase Storage وبتتحط في خانة الرابط تلقائياً.',
+        uploading: 'جارٍ رفع الصورة...',
+        imageUploaded: 'تم رفع الصورة بنجاح.',
+        imageNotImage: 'اختار ملف صورة (JPG أو PNG أو WebP).',
+        imageTooBig: 'الصورة أكبر من 5 ميجابايت — اختار صورة أصغر.',
+        uploadFailed: 'تعذّر رفع الصورة. حاول مرة أخرى.',
+        featuredLabel: 'منتج مميز',
+        availableLabel: 'متاح',
+        newProductTitle: 'منتج جديد',
+        editProductTitle: 'تعديل المنتج',
+        newCategoryTitle: 'تصنيف جديد',
+        invalidPrice: 'اكتب سعر صحيح (0 أو أكثر).',
+        confirm: 'تأكيد',
+        startPreparing: 'بدء التحضير',
+        markReady: 'جاهز',
+        markServed: 'تم التقديم',
+        cancel: 'إلغاء',
+        acknowledge: 'استلام',
+        startWork: 'بدء التنفيذ',
+        markDone: 'تم التنفيذ',
+        sessionOpen: 'جلسة مفتوحة',
+        role: 'الدور',
+        branch: 'الفرع',
+        currency: 'العملة',
+        new: 'جديد',
+        confirmed: 'مؤكد',
+        preparing: 'قيد التحضير',
+        ready: 'جاهز',
+        served: 'تم التقديم',
+        cancelled: 'ملغي',
+        pending: 'معلق',
+        accepted: 'تم الاستلام',
+        in_progress: 'قيد التنفيذ',
+        completed: 'تم التنفيذ',
+        waiter: 'استدعاء النادل',
+        water: 'ماء',
+        utensils: 'أدوات مائدة',
+        assistance: 'مساعدة',
+        bill: 'طلب الفاتورة',
+        other: 'أخرى',
+        availableSt: 'متاحة',
+        occupiedSt: 'مشغولة',
+        cleaningSt: 'تنظيف',
+        reservedSt: 'محجوزة',
+        outOfServiceSt: 'خارج الخدمة',
+        updateFailed: 'تعذر تنفيذ التغيير. حاول مرة أخرى.',
+        demoNote: 'نسخة تجريبية للعرض — Aroma & Velvet مطعم تجريبي وليس مطعماً حقيقياً.'
+      },
+      en: {
+        brand: 'Aroma & Velvet',
+        adminTitle: 'Admin Dashboard',
+        loginTitle: 'Staff Sign In',
+        loginSub: 'Sign in with the email and password created for you in Supabase Authentication. The account must be linked to a staff_profiles row to get in.',
+        email: 'Email',
+        password: 'Password',
+        loginBtn: 'Sign In',
+        demoAccount: 'Default Demo account',
+        autofillEmail: 'Auto-fill',
+        loggingIn: 'Signing in...',
+        logout: 'Sign Out',
+        notStaff: 'This account is not linked to an active staff profile. See the setup steps in docs/ADMIN-SETUP.md.',
+        setupTitle: 'Backend not set up yet',
+        setupText: 'Supabase connection details have not been entered yet. Copy app/shared/config.example.js to app/shared/config.js and set SUPABASE_URL and SUPABASE_ANON_KEY.',
+        loading: 'Loading...',
+        retry: 'Try again',
+        refresh: 'Refresh',
+        autoRefresh: 'Auto-refresh every 5s',
+        todayRevenue: "Today's Revenue",
+        todayOrders: "Today's Orders",
+        openOrders: 'Open Orders',
+        occupiedTables: 'Occupied Tables',
+        pendingRequests: 'Pending Requests',
+        tabOrders: 'Orders',
+        tabTables: 'Tables',
+        tabMenu: 'Menu',
+        tabRequests: 'Requests',
+        tabQr: 'QR Codes',
+        tabOverview: 'Overview',
+        tabKitchen: 'Kitchen',
+        tabSettings: 'Settings',
+        tabCashier: 'Cashier',
+        cashierTitle: 'Cashier & Billing',
+        cashierSub: 'Open table bills. Record payments against a bill; when it is fully paid, print the receipt, then free the table for a new customer.',
+        cashierNoBills: 'No open bills right now.',
+        cashierBack: 'Back to bills',
+        cashierOrders: 'Orders',
+        cashierPayments: 'Recorded payments',
+        cashierNoPayments: 'No payments recorded yet.',
+        cashierPayTitle: 'Record a payment',
+        payMethod: 'Payment method',
+        payAmount: 'Amount (EGP)',
+        payNote: 'Note (optional)',
+        recordPayment: 'Record payment',
+        paymentRecorded: 'Payment recorded.',
+        billPaid: 'Bill fully paid.',
+        remaining: 'Remaining',
+        paid: 'Paid',
+        printReceipt: 'Print receipt',
+        cashierShift: 'Shift',
+        shiftNoOpen: 'No shift is open — open a shift to track cash.',
+        shiftOpen: 'Open shift',
+        openingCash: 'Opening cash (EGP)',
+        actualCash: 'Actual cash in drawer at close (EGP)',
+        expectedCash: 'Expected cash in drawer',
+        openShift: 'Open shift',
+        closeShift: 'Close shift',
+        shiftOpened: 'Shift opened.',
+        shiftClosed: 'Shift closed.',
+        shiftInvalidCash: 'Enter a valid cash amount (0 or more).',
+        cashierInvalidAmount: 'Enter a valid amount greater than zero and no more than the remaining balance.',
+        cashierOpenBills: 'Open bills',
+        cashierOutstanding: 'Total outstanding',
+        cashierCollected: 'Collected',
+        cashierFullAmount: 'Full remaining',
+        cashierHalfAmount: 'Half',
+        methodCash: 'Cash',
+        methodCard: 'Card',
+        methodExternalPos: 'Network / external POS',
+        methodWallet: 'Wallet',
+        methodOther: 'Other',
+        subtotal: 'Subtotal',
+        discount: 'Discount',
+        tax: 'Tax',
+        service: 'Service charge',
+        cashierPaidBadge: 'Paid',
+        cashierOpenBadge: 'Open bill',
+        receiptNo: 'Receipt no.',
+        kitchenTitle: 'Kitchen Display',
+        kitchenMode: 'Kitchen mode',
+        exitKitchenMode: 'Exit kitchen mode',
+        kitchenAllStations: 'All stations',
+        kitchenNoOrders: 'No live orders in the kitchen right now.',
+        kdsConfirmFirst: 'Confirm the order first using the Confirm button.',
+        readyToServe: 'Ready to serve — take it to the table',
+        kitchenLive: 'live order',
+        kitchenLivePlural: 'live orders',
+        elapsedMin: 'min',
+        recentOrders: 'Recent Orders',
+        recentRequests: 'Pending Requests',
+        viewAll: 'View all',
+        settingsTitle: 'Restaurant Settings',
+        settingsSub: 'Tax, service charge and currency apply to new orders. Only the owner and admins can change them.',
+        taxPercent: 'Tax %',
+        servicePercent: 'Service charge %',
+        currencyLabel: 'Currency',
+        receiptFooter: 'Receipt footer',
+        settingsSaved: 'Settings saved.',
+        settingsNotAllowed: 'Only the owner and admins can change settings.',
+        settingsInvalid: 'Enter valid numbers: tax and service 0–100, currency 3 letters.',
+        noStationTag: 'No station',
+        qrTitle: 'Table QR Codes',
+        qrSub: 'Scan a code with a phone camera to open that table\'s menu directly. The code encodes the current site address, so it works on localhost now and on the real domain after deployment. Print this page and put each code on its table.',
+        qrPrint: 'Print',
+        qrCopy: 'Copy link',
+        qrCopied: 'Copied',
+        qrNoToken: 'This table has no QR token yet.',
+        qrNoTokens: 'These tables have no QR tokens yet — run 006_admin_qr.sql in the SQL Editor, then refresh this page.',
+        qrLibFailed: 'The QR library failed to load from the internet. The URL under each table can still be copied and opened manually.',
+        qrScanHint: 'Scan with your phone camera',
+        allStatuses: 'All statuses',
+        orderNumber: 'Order #',
+        tableLabel: 'Table',
+        total: 'Total',
+        createdAt: 'Placed at',
+        items: 'Items',
+        noOrders: 'No matching orders right now.',
+        noTables: 'No tables in this branch.',
+        noProducts: 'No products in this branch.',
+        noRequests: 'No service requests right now.',
+        available: 'Available',
+        unavailable: 'Unavailable',
+        addProduct: 'Add Product',
+        editProduct: 'Edit',
+        addCategory: 'Add Category',
+        save: 'Save',
+        deleteBtn: 'Delete',
+        confirmDelete: 'Confirm Delete',
+        confirmDeleteOrder: 'Delete this order permanently? This cannot be undone.',
+        confirmDeleteRequest: 'Delete this service request permanently? This cannot be undone.',
+        confirmDeleteProduct: 'Delete this product permanently? This cannot be undone.',
+        resetTableBtn: 'Table ready for a new customer',
+        resetTableConfirm: 'End this table\'s session and make it ready for a new customer?',
+        priceEgp: 'Price (EGP)',
+        categoryLabel: 'Category',
+        stationLabel: 'Station',
+        noStation: 'No station',
+        nameAr: 'Name (Arabic)',
+        nameEn: 'Name (English)',
+        descAr: 'Description (Arabic)',
+        descEn: 'Description (English)',
+        imageUrl: 'Image URL (optional)',
+        uploadImage: 'Upload image from device',
+        uploadHint: 'Or paste an image URL in the field above. An uploaded image is stored on Supabase Storage and its URL is filled in automatically.',
+        uploading: 'Uploading image...',
+        imageUploaded: 'Image uploaded.',
+        imageNotImage: 'Choose an image file (JPG, PNG or WebP).',
+        imageTooBig: 'The image is larger than 5 MB — choose a smaller one.',
+        uploadFailed: 'Image upload failed. Try again.',
+        featuredLabel: 'Featured product',
+        availableLabel: 'Available',
+        newProductTitle: 'New Product',
+        editProductTitle: 'Edit Product',
+        newCategoryTitle: 'New Category',
+        invalidPrice: 'Enter a valid price (0 or more).',
+        confirm: 'Confirm',
+        startPreparing: 'Start Preparing',
+        markReady: 'Mark Ready',
+        markServed: 'Mark Served',
+        cancel: 'Cancel',
+        acknowledge: 'Acknowledge',
+        startWork: 'Start',
+        markDone: 'Done',
+        sessionOpen: 'Open session',
+        role: 'Role',
+        branch: 'Branch',
+        currency: 'Currency',
+        new: 'New',
+        confirmed: 'Confirmed',
+        preparing: 'Preparing',
+        ready: 'Ready',
+        served: 'Served',
+        cancelled: 'Cancelled',
+        pending: 'Pending',
+        accepted: 'Acknowledged',
+        in_progress: 'In Progress',
+        completed: 'Completed',
+        waiter: 'Call Waiter',
+        water: 'Water',
+        utensils: 'Utensils',
+        assistance: 'Assistance',
+        bill: 'Request Bill',
+        other: 'Other',
+        availableSt: 'Available',
+        occupiedSt: 'Occupied',
+        cleaningSt: 'Cleaning',
+        reservedSt: 'Reserved',
+        outOfServiceSt: 'Out of Service',
+        updateFailed: 'Could not apply the change. Please try again.',
+        demoNote: 'Demo build for showcasing — Aroma & Velvet is a demo concept, not a real restaurant.'
+      }
+    };
+
+    const TABLE_STATUS_LABEL = { available: 'availableSt', occupied: 'occupiedSt', cleaning: 'cleaningSt', reserved: 'reservedSt', out_of_service: 'outOfServiceSt' };
+    const ORDER_ACTION_LABEL = { confirmed: 'confirm', preparing: 'startPreparing', ready: 'markReady', served: 'markServed', cancelled: 'cancel' };
+    const REQUEST_ACTION_LABEL = { accepted: 'acknowledge', in_progress: 'startWork', completed: 'markDone', cancelled: 'cancel' };
+
+    function fmtCents(cents, currency) {
+      const n = Number(cents || 0) / 100;
+      const s = Number.isInteger(n) ? String(n) : n.toFixed(2);
+      return s + ' ' + (currency || 'EGP');
+    }
+    function fmtTime(iso, lang) {
+      try {
+        return new Date(iso).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB', {
+          day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
+        });
+      } catch (e) { return String(iso || ''); }
+    }
+    function shortId(id) { return id ? String(id).slice(0, 8) : ''; }
+
+    // --- QR codes (006) --------------------------------------------------
+    // Real QR images, generated in the browser from the customer URL.
+    // The URL encodes the current origin, so the same code works on
+    // localhost now and on the deployed domain later. Returns null when
+    // the qrcode-generator CDN failed to load — the UI then shows the
+    // plain URL instead of ever rendering a fake QR.
+    function customerUrlForTable(tb) {
+      if (!tb || !tb.qr_token) return '';
+      const basePath = window.location.pathname.replace(/app\/admin\/(?:index\.html)?$/, '');
+      return window.location.origin + basePath + 'app/customer/?t=' + encodeURIComponent(tb.qr_token);
+    }
+    function qrDataUrl(url) {
+      if (!url || typeof window.qrcode === 'undefined') return null;
+      try {
+        const qr = qrcode(0, 'M');
+        qr.addData(url);
+        qr.make();
+        return qr.createDataURL(6, 8);
+      } catch (e) { return null; }
+    }
+
+    // --- Supabase admin client -------------------------------------------
+    // A dedicated client (not the shared customer one) so the staff auth
+    // session lives in sessionStorage only — never in localStorage.
+    function adminClient() {
+      if (window.__aromaAdminClient) return window.__aromaAdminClient;
+      const c = window.Aroma.config();
+      window.__aromaAdminClient = window.supabase.createClient(
+        c.SUPABASE_URL,
+        c.SUPABASE_ANON_KEY,
+        { auth: { storage: sessionStorage, persistSession: true, autoRefreshToken: true } }
+      );
+      return window.__aromaAdminClient;
+    }
+    async function adminRpc(name, params) {
+      const res = await adminClient().rpc(name, params || {});
+      if (res.error) throw new Error(res.error.message || ('RPC ' + name + ' failed.'));
+      return res.data;
+    }
+
+    const STATUS_BADGE = {
+      new: 'bg-[#F39C12] text-[#1D0C0F]',
+      confirmed: 'bg-sky-500 text-white',
+      preparing: 'bg-violet-500 text-white',
+      ready: 'bg-emerald-500 text-white',
+      served: 'bg-stone-500 text-white',
+      cancelled: 'bg-red-500 text-white',
+      pending: 'bg-[#F39C12] text-[#1D0C0F]',
+      accepted: 'bg-sky-500 text-white',
+      in_progress: 'bg-violet-500 text-white',
+      completed: 'bg-emerald-500 text-white'
+    };
+    const TABLE_BADGE = {
+      available: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40',
+      occupied: 'bg-[#F39C12]/15 text-[#FFB833] border-[#F39C12]/40',
+      cleaning: 'bg-sky-500/15 text-sky-400 border-sky-500/40',
+      reserved: 'bg-violet-500/15 text-violet-400 border-violet-500/40',
+      out_of_service: 'bg-red-500/15 text-red-400 border-red-500/40'
+    };
+
+    function App() {
+      if (typeof window.Aroma === 'undefined') {
+        return (
+          <div style={{color: '#fff', background: '#212121', minHeight: '100vh', padding: 24, fontFamily: 'sans-serif'}}>
+            <h1>Aroma &amp; Velvet — Admin</h1>
+            <p>Supabase is not configured or config.js failed to load. Check that ../shared/config.js and ../shared/supabase-client.js load, then reload.</p>
+          </div>
+        );
+      }
+      const [lang, setLang] = useState(() => {
+        try {
+          const saved = sessionStorage.getItem(window.Aroma.STORAGE.lang);
+          return saved === 'en' || saved === 'ar' ? saved : window.Aroma.defaultLang();
+        } catch (e) { return 'ar'; }
+      });
+      const t = T[lang];
+
+      const [phase, setPhase] = useState('boot'); // boot | setup | login | ready | error
+      const [errorMsg, setErrorMsg] = useState('');
+      const [email, setEmail] = useState(DEMO_ADMIN_EMAIL);
+      const [password, setPassword] = useState('');
+      const [signingIn, setSigningIn] = useState(false);
+      const [context, setContext] = useState(null);
+      const [branchId, setBranchId] = useState(null);
+      const [tab, setTab] = useState('overview');
+      const [statusFilter, setStatusFilter] = useState('');
+      const [stats, setStats] = useState(null);
+      const [orders, setOrders] = useState([]);
+      const [tables, setTables] = useState([]);
+      const [products, setProducts] = useState([]);
+      const [requests, setRequests] = useState([]);
+      const [loadingData, setLoadingData] = useState(false);
+      const [busyId, setBusyId] = useState(null); // id of the row being mutated
+      const [toast, setToast] = useState('');
+      const [categories, setCategories] = useState([]);
+      const [stations, setStations] = useState([]);
+      // Product form: null = closed, otherwise {id?, name_ar, name_en, priceEgp, category_id, station_id, desc_ar, desc_en, image_url, is_available, is_featured}
+      const [productForm, setProductForm] = useState(null);
+      // Inline edit: the form renders right under the product being
+      // edited (not at the top of the tab). Scroll it into view when
+      // an edit opens.
+      const productFormRef = useRef(null);
+      const editingProductId = productForm ? productForm.id : null;
+      useEffect(() => {
+        if (editingProductId && productFormRef.current) {
+          productFormRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }, [editingProductId]);
+      // The product form panel, shared by the "new product" spot at the
+      // top of the menu tab and the inline spot under the edited row.
+      const productFormPanel = productForm && (
+      <div ref={productFormRef} className="bg-[#1D0C0F] border border-[#F39C12]/40 rounded-2xl p-4 mb-4">
+        <h3 className="font-extrabold text-lg mb-3">{productForm.id ? t.editProductTitle : t.newProductTitle}</h3>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-sm font-bold text-white/70 mb-1">{t.nameAr}</label>
+            <input type="text" value={productForm.name_ar} onChange={(e) => setProductForm({ ...productForm, name_ar: e.target.value })} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]" />
+          </div>
+          <div>
+            <label className="block text-sm font-bold text-white/70 mb-1">{t.nameEn}</label>
+            <input type="text" value={productForm.name_en} onChange={(e) => setProductForm({ ...productForm, name_en: e.target.value })} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]" />
+          </div>
+          <div>
+            <label className="block text-sm font-bold text-white/70 mb-1">{t.priceEgp}</label>
+            <input type="number" min="0" step="0.01" inputMode="decimal" value={productForm.priceEgp} onChange={(e) => setProductForm({ ...productForm, priceEgp: e.target.value })} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]" />
+          </div>
+          <div>
+            <label className="block text-sm font-bold text-white/70 mb-1">{t.categoryLabel}</label>
+            <select value={productForm.category_id} onChange={(e) => setProductForm({ ...productForm, category_id: e.target.value })} className="w-full bg-[#2a2a2a] border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]">
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>{lang === 'ar' ? c.name_ar : c.name_en}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-sm font-bold text-white/70 mb-1">{t.stationLabel}</label>
+            <select value={productForm.station_id} onChange={(e) => setProductForm({ ...productForm, station_id: e.target.value })} className="w-full bg-[#2a2a2a] border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]">
+              <option value="">{t.noStation}</option>
+              {stations.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-sm font-bold text-white/70 mb-1">{t.imageUrl}</label>
+            <input type="text" value={productForm.image_url} onChange={(e) => setProductForm({ ...productForm, image_url: e.target.value })} dir="ltr" className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]" />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-sm font-bold text-white/70 mb-1">{t.uploadImage}</label>
+            <input type="file" accept="image/*" disabled={uploadingImage} onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) handleImageFile(f); }} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12] text-sm file:me-3 file:py-1.5 file:px-4 file:rounded-full file:border-0 file:font-bold file:bg-[#F39C12] file:text-[#1D0C0F]" />
+            <p className="text-xs text-white/50 mt-1">{t.uploadHint}</p>
+            {uploadingImage ? <p className="text-sm text-[#FFB833] font-bold mt-1">{t.uploading}</p> : null}
+            {imageUploadMsg ? <p className={'text-sm font-bold mt-1 ' + (imageUploadMsg === t.imageUploaded ? 'text-emerald-400' : 'text-red-300')}>{imageUploadMsg}</p> : null}
+            {productForm.image_url ? (
+              <img src={productForm.image_url} alt="" className="w-24 h-24 object-cover rounded-xl border border-white/15 mt-2" onError={(e) => { e.target.style.display = 'none'; }} />
+            ) : null}
+          </div>
+          <div>
+            <label className="block text-sm font-bold text-white/70 mb-1">{t.descAr}</label>
+            <input type="text" value={productForm.desc_ar} onChange={(e) => setProductForm({ ...productForm, desc_ar: e.target.value })} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]" />
+          </div>
+          <div>
+            <label className="block text-sm font-bold text-white/70 mb-1">{t.descEn}</label>
+            <input type="text" value={productForm.desc_en} onChange={(e) => setProductForm({ ...productForm, desc_en: e.target.value })} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]" />
+          </div>
+          <label className="flex items-center gap-2 text-sm font-bold">
+            <input type="checkbox" checked={productForm.is_available} onChange={(e) => setProductForm({ ...productForm, is_available: e.target.checked })} className="w-5 h-5 accent-[#F39C12]" /> {t.availableLabel}
+          </label>
+          <label className="flex items-center gap-2 text-sm font-bold">
+            <input type="checkbox" checked={productForm.is_featured} onChange={(e) => setProductForm({ ...productForm, is_featured: e.target.checked })} className="w-5 h-5 accent-[#F39C12]" /> {t.featuredLabel}
+          </label>
+        </div>
+        <div className="flex gap-2 mt-4">
+          <button disabled={busyId === (productForm.id || 'new-product')} onClick={saveProduct} className="px-5 py-2.5 rounded-full font-bold text-sm bg-[#F39C12] text-[#1D0C0F] disabled:opacity-50">{t.save}</button>
+          <button onClick={() => setProductForm(null)} className="px-5 py-2.5 rounded-full font-bold text-sm bg-white/10">{t.cancel}</button>
+        </div>
+      </div>
+      );
+      const [uploadingImage, setUploadingImage] = useState(false);
+      const [imageUploadMsg, setImageUploadMsg] = useState('');
+      const [showCategoryForm, setShowCategoryForm] = useState(false);
+      const [catNameAr, setCatNameAr] = useState('');
+      const [catNameEn, setCatNameEn] = useState('');
+      // Two-step delete/reset confirm: {kind: 'order'|'request'|'product'|'table', id} | null
+      // For 'table' the id is the table id (reset acts on the table);
+      // for the others it is the row id.
+      const [confirmDelete, setConfirmDelete] = useState(null);
+      // QR tab: id of the table whose URL was just copied (shows "Copied").
+      const [copiedId, setCopiedId] = useState(null);
+      // ---- unified hub: sidebar + kitchen + settings (009) --------------
+      const [sidebarOpen, setSidebarOpen] = useState(false); // mobile drawer
+      const [kitchenMode, setKitchenMode] = useState(false); // full-screen KDS
+      const [kdsStation, setKdsStation] = useState(null); // null = all stations
+      const [kdsOrders, setKdsOrders] = useState([]);
+      const [nowTick, setNowTick] = useState(Date.now()); // elapsed-time ticker
+      const [settingsForm, setSettingsForm] = useState(null);
+      const [settingsMsg, setSettingsMsg] = useState('');
+      const [settingsBusy, setSettingsBusy] = useState(false);
+      // ---- cashier & billing (010) ----------------------------------------
+      const [cashierBoard, setCashierBoard] = useState([]);
+      const [cashierBill, setCashierBill] = useState(null); // admin_session_bill payload
+      const [cashierPayMethod, setCashierPayMethod] = useState('cash');
+      const [cashierPayAmount, setCashierPayAmount] = useState('');
+      const [cashierPayNote, setCashierPayNote] = useState('');
+      const [cashierMsg, setCashierMsg] = useState('');
+      const [cashierBusy, setCashierBusy] = useState(false);
+      const [cashierSettings, setCashierSettings] = useState(null); // admin_get_settings payload
+      const [shift, setShift] = useState(null); // open shift payload or null
+      const [shiftOpeningCash, setShiftOpeningCash] = useState('');
+      const [shiftActualCash, setShiftActualCash] = useState('');
+      const [shiftMsg, setShiftMsg] = useState('');
+      const [shiftBusy, setShiftBusy] = useState(false);
+      const staffRoleRef = useRef(null);
+
+      const branchRef = useRef(branchId);
+      branchRef.current = branchId;
+      const filterRef = useRef(statusFilter);
+      filterRef.current = statusFilter;
+      const phaseRef = useRef(phase);
+      phaseRef.current = phase;
+
+      useEffect(() => {
+        document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+        document.documentElement.lang = lang;
+        try { sessionStorage.setItem(window.Aroma.STORAGE.lang, lang); } catch (e) {}
+      }, [lang]);
+
+      const currency = (context && context.settings && context.settings.currency) || 'EGP';
+
+      // ---- data loading (all real RPCs, no demo data) --------------------
+      const loadStats = useCallback(async (bid) => {
+        const s = await adminRpc('admin_dashboard_stats', { p_branch_id: bid });
+        setStats(s);
+      }, []);
+      const loadOrders = useCallback(async (bid, status) => {
+        const d = await adminRpc('admin_list_orders', {
+          p_branch_id: bid,
+          p_status: status || null,
+          p_limit: 50
+        });
+        setOrders(Array.isArray(d && d.orders) ? d.orders : []);
+      }, []);
+      const loadTables = useCallback(async (bid) => {
+        const d = await adminRpc('admin_list_tables', { p_branch_id: bid });
+        setTables(Array.isArray(d && d.tables) ? d.tables : []);
+      }, []);
+      const loadProducts = useCallback(async (bid) => {
+        const d = await adminRpc('admin_list_products', { p_branch_id: bid });
+        setProducts(Array.isArray(d && d.products) ? d.products : []);
+      }, []);
+      const loadRequests = useCallback(async (bid) => {
+        const d = await adminRpc('admin_list_service_requests', { p_branch_id: bid });
+        setRequests(Array.isArray(d && d.requests) ? d.requests : []);
+      }, []);
+      const loadCategories = useCallback(async (bid) => {
+        const d = await adminRpc('admin_list_categories', { p_branch_id: bid });
+        setCategories(Array.isArray(d && d.categories) ? d.categories : []);
+      }, []);
+      const loadStations = useCallback(async (bid) => {
+        const d = await adminRpc('admin_list_stations', { p_branch_id: bid });
+        setStations(Array.isArray(d && d.stations) ? d.stations : []);
+      }, []);
+      // Menu metadata (categories + stations) for the product form.
+      // Loaded once after login, not on the 5s poll.
+      const loadMenuMeta = useCallback(async (bid) => {
+        const b = bid || branchRef.current;
+        if (!b) return;
+        await Promise.all([loadCategories(b), loadStations(b)]);
+      }, [loadCategories, loadStations]);
+
+      // ---- kitchen board (009) ------------------------------------------
+      // FIX 2026-12-01: loadKds used to fail silently — an RPC error
+      // (e.g. PostgREST schema cache not yet seeing admin_kds_board
+      // after running 009) left the board empty with no message.
+      // Now the real error is shown in the kitchen section.
+      const [kdsError, setKdsError] = useState('');
+      const loadKds = useCallback(async (bid, stationId) => {
+        const b = bid || branchRef.current;
+        if (!b) return;
+        try {
+          const d = await adminRpc('admin_kds_board', {
+            p_branch_id: b,
+            p_station_id: stationId || null
+          });
+          setKdsError('');
+          setKdsOrders(Array.isArray(d && d.orders) ? d.orders : []);
+        } catch (e) {
+          setKdsError(e && e.message ? e.message : t.updateFailed);
+        }
+      }, []);
+      const changeItemStatus = async (itemId, next) => {
+        setBusyId(itemId);
+        setErrorMsg('');
+        try {
+          await adminRpc('admin_update_order_item_status', { p_item_id: itemId, p_new_status: next });
+          await loadKds();
+        } catch (e) {
+          setErrorMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setBusyId(null);
+        }
+      };
+      // ---- restaurant settings (009) --------------------------------------
+      const loadSettings = useCallback(async () => {
+        try {
+          const d = await adminRpc('admin_get_settings', {});
+          setSettingsForm({
+            tax_percent: String(d.tax_percent == null ? 0 : d.tax_percent),
+            service_percent: String(d.service_percent == null ? 0 : d.service_percent),
+            currency: d.currency || 'EGP',
+            receipt_footer: d.receipt_footer || ''
+          });
+        } catch (e) {
+          setSettingsMsg(e && e.message ? e.message : t.updateFailed);
+        }
+      }, []);
+      const saveSettings = async () => {
+        if (!settingsForm) return;
+        const taxNum = parseFloat(String(settingsForm.tax_percent).replace(',', '.'));
+        const svcNum = parseFloat(String(settingsForm.service_percent).replace(',', '.'));
+        const cur = String(settingsForm.currency || '').trim().toUpperCase();
+        if (!isFinite(taxNum) || taxNum < 0 || taxNum > 100 ||
+            !isFinite(svcNum) || svcNum < 0 || svcNum > 100 ||
+            !/^[A-Z]{3}$/.test(cur)) {
+          setSettingsMsg(t.settingsInvalid);
+          return;
+        }
+        setSettingsBusy(true);
+        setSettingsMsg('');
+        try {
+          const d = await adminRpc('admin_update_settings', {
+            p_tax_percent: taxNum,
+            p_service_percent: svcNum,
+            p_currency: cur,
+            p_receipt_footer: String(settingsForm.receipt_footer || '')
+          });
+          setSettingsForm({
+            tax_percent: String(d.tax_percent == null ? 0 : d.tax_percent),
+            service_percent: String(d.service_percent == null ? 0 : d.service_percent),
+            currency: d.currency || 'EGP',
+            receipt_footer: d.receipt_footer || ''
+          });
+          setSettingsMsg(t.settingsSaved);
+          // Refresh context so the currency shown across the hub updates.
+          try { await loadContext(); } catch (e) {}
+        } catch (e) {
+          setSettingsMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setSettingsBusy(false);
+        }
+      };
+
+      // ---- cashier & billing (010) --------------------------------------
+      const cashierMethods = () => {
+        const fromSettings = cashierSettings && cashierSettings.payment_methods;
+        const fromContext = context && context.settings && context.settings.payment_methods;
+        const list = (Array.isArray(fromSettings) && fromSettings.length > 0 ? fromSettings : fromContext) || ['cash', 'card', 'external_pos'];
+        return list;
+      };
+      const methodLabel = (m) => ({ cash: t.methodCash, card: t.methodCard, external_pos: t.methodExternalPos, wallet: t.methodWallet, other: t.methodOther })[m] || m;
+      const loadCashierBoard = useCallback(async (bid) => {
+        const b = bid || branchRef.current;
+        if (!b) return;
+        const d = await adminRpc('admin_cashier_board', { p_branch_id: b });
+        setCashierBoard(Array.isArray(d && d.sessions) ? d.sessions : []);
+      }, []);
+      const loadCashierBill = useCallback(async (sessionId) => {
+        const d = await adminRpc('admin_session_bill', { p_session_id: sessionId });
+        setCashierBill(d);
+        return d;
+      }, []);
+      const loadCashierSettings = useCallback(async () => {
+        try {
+          const d = await adminRpc('admin_get_settings', {});
+          setCashierSettings(d);
+        } catch (e) {}
+      }, []);
+      const loadShift = useCallback(async (bid) => {
+        const b = bid || branchRef.current;
+        if (!b) return;
+        const d = await adminRpc('admin_current_shift', { p_branch_id: b });
+        setShift(d && d.shift ? d.shift : null);
+      }, []);
+      const openCashierBill = async (sessionId) => {
+        setCashierMsg('');
+        setErrorMsg('');
+        try {
+          const d = await loadCashierBill(sessionId);
+          const methods = cashierMethods();
+          setCashierPayMethod(methods.indexOf('cash') !== -1 ? 'cash' : methods[0]);
+          setCashierPayAmount(d.remaining_cents > 0 ? String(d.remaining_cents / 100) : '');
+          setCashierPayNote('');
+        } catch (e) {
+          setErrorMsg(e && e.message ? e.message : t.updateFailed);
+        }
+      };
+      const recordPayment = async () => {
+        if (!cashierBill) return;
+        const remainingEgp = cashierBill.remaining_cents / 100;
+        const amt = parseFloat(String(cashierPayAmount).replace(',', '.'));
+        if (!isFinite(amt) || amt <= 0 || amt > remainingEgp + 0.001) {
+          setCashierMsg(t.cashierInvalidAmount);
+          return;
+        }
+        setCashierBusy(true);
+        setCashierMsg('');
+        try {
+          const d = await adminRpc('admin_record_payment', {
+            p_session_id: cashierBill.session.id,
+            p_method: cashierPayMethod,
+            p_amount_cents: Math.round(amt * 100),
+            p_note: cashierPayNote || null
+          });
+          setCashierBill(d);
+          setCashierPayAmount('');
+          setCashierPayNote('');
+          setCashierMsg(t.paymentRecorded);
+          await loadCashierBoard();
+          await loadShift();
+        } catch (e) {
+          setCashierMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setCashierBusy(false);
+        }
+      };
+      const openShift = async () => {
+        const amt = parseFloat(String(shiftOpeningCash).replace(',', '.'));
+        if (!isFinite(amt) || amt < 0) { setShiftMsg(t.shiftInvalidCash); return; }
+        setShiftBusy(true);
+        setShiftMsg('');
+        try {
+          const d = await adminRpc('admin_open_shift', {
+            p_branch_id: branchRef.current,
+            p_opening_cash_cents: Math.round(amt * 100)
+          });
+          setShift(d && d.shift ? d.shift : null);
+          setShiftMsg(t.shiftOpened);
+        } catch (e) {
+          setShiftMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setShiftBusy(false);
+        }
+      };
+      const closeShift = async () => {
+        if (!shift) return;
+        const amt = parseFloat(String(shiftActualCash).replace(',', '.'));
+        if (!isFinite(amt) || amt < 0) { setShiftMsg(t.shiftInvalidCash); return; }
+        setShiftBusy(true);
+        setShiftMsg('');
+        try {
+          const d = await adminRpc('admin_close_shift', {
+            p_shift_id: shift.id,
+            p_actual_cash_cents: Math.round(amt * 100)
+          });
+          setShift(null);
+          setShiftActualCash('');
+          setShiftMsg(t.shiftClosed + ' — ' + t.expectedCash + ': ' + fmtCents(d.expected_cash_cents, currency) + ' · ' + t.actualCash + ': ' + fmtCents(d.actual_cash_cents, currency));
+        } catch (e) {
+          setShiftMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setShiftBusy(false);
+        }
+      };
+
+      const loadAll = useCallback(async (bid, status) => {
+        const b = bid || branchRef.current;
+        if (!b) return;
+        try {
+          await Promise.all([
+            loadStats(b),
+            loadOrders(b, status !== undefined ? status : filterRef.current),
+            loadRequests(b),
+            loadTables(b),
+            loadProducts(b)
+          ]);
+        } catch (e) {
+          // A 28000 here means the staff session ended. Return false so
+          // the caller (boot / login) does not flip the phase to 'ready'
+          // after the failure; the auto-refresh timer just skips a beat.
+          if (String(e.message || '').indexOf('not staff') !== -1) {
+            setErrorMsg(e.message);
+            return false;
+          }
+          return false;
+        }
+        return true;
+      }, [loadStats, loadOrders, loadRequests, loadTables, loadProducts]);
+
+      const loadContext = useCallback(async () => {
+        const ctx = await adminRpc('admin_get_context', {});
+        setContext(ctx);
+        staffRoleRef.current = (ctx && ctx.staff && ctx.staff.role) || null;
+        const bid = (ctx && ctx.branch_id) ||
+          (ctx && ctx.branches && ctx.branches[0] && ctx.branches[0].id) || null;
+        setBranchId(bid);
+        return bid;
+      }, []);
+
+      // ---- boot: config -> existing session -> context -> data ------------
+      useEffect(() => {
+        let cancelled = false;
+        const boot = async () => {
+          try {
+            if (!window.Aroma.isConfigured()) { setPhase('setup'); return; }
+            const { data } = await adminClient().auth.getSession();
+            if (!data || !data.session) { setPhase('login'); return; }
+            setPhase('loading');
+            const bid = await loadContext();
+            if (cancelled) return;
+            if (!bid) throw new Error(t.notStaff);
+            await loadMenuMeta(bid);
+            if (cancelled) return;
+            setLoadingData(true);
+            const ok = await loadAll(bid, '');
+            if (cancelled) return;
+            setLoadingData(false);
+            if (!ok) { setPhase('login'); return; }
+            setPhase('ready');
+            setTab(landingTabForRole(staffRoleRef.current));
+          } catch (e) {
+            if (cancelled) return;
+            setLoadingData(false);
+            // Not staff (28000) or expired session -> back to login with
+            // the real server message shown, never fake data.
+            setErrorMsg(e && e.message ? e.message : t.updateFailed);
+            setPhase('login');
+          }
+        };
+        boot();
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, []);
+
+      // ---- auto-refresh every 5s while logged in -------------------------
+      useEffect(() => {
+        if (phase !== 'ready') return;
+        const id = setInterval(() => { loadAll(); }, 5000);
+        return () => clearInterval(id);
+      }, [phase, loadAll]);
+
+      // ---- kitchen board poll: every 15s while on the kitchen tab --------
+      // The 5s loadAll above keeps orders/tables fresh; this one keeps
+      // the KDS board (with station-filtered items) fresh.
+      useEffect(() => {
+        if (phase !== 'ready' || tab !== 'kitchen') return;
+        loadKds(undefined, kdsStation);
+        const id = setInterval(() => { loadKds(undefined, kdsStation); }, 15000);
+        return () => clearInterval(id);
+      }, [phase, tab, kdsStation, loadKds]);
+
+      // ---- elapsed-time ticker for the KDS cards --------------------------
+      useEffect(() => {
+        if (phase !== 'ready') return;
+        const id = setInterval(() => setNowTick(Date.now()), 30000);
+        return () => clearInterval(id);
+      }, [phase]);
+
+      // ---- load settings when the settings section is opened -------------
+      useEffect(() => {
+        if (phase === 'ready' && tab === 'settings' && settingsForm === null) loadSettings();
+      }, [phase, tab, settingsForm, loadSettings]);
+
+      // ---- cashier board + shift poll: every 15s while on the cashier tab --
+      useEffect(() => {
+        if (phase !== 'ready' || tab !== 'cashier') return;
+        loadCashierBoard();
+        loadShift();
+        if (!cashierSettings) loadCashierSettings();
+        const id = setInterval(() => { loadCashierBoard(); loadShift(); }, 15000);
+        return () => clearInterval(id);
+      }, [phase, tab, cashierSettings, loadCashierBoard, loadShift, loadCashierSettings]);
+
+      // ---- auth actions ---------------------------------------------------
+      const doLogin = async () => {
+        setErrorMsg('');
+        setSigningIn(true);
+        try {
+          const { data, error } = await adminClient().auth.signInWithPassword({ email, password });
+          if (error) throw error;
+          if (!data || !data.session) throw new Error(t.notStaff);
+          setPhase('loading');
+          const bid = await loadContext();
+          if (!bid) throw new Error(t.notStaff);
+          await loadMenuMeta(bid);
+          setLoadingData(true);
+          const ok = await loadAll(bid, '');
+          setLoadingData(false);
+          if (!ok) { setPhase('login'); return; }
+          setPhase('ready');
+          setTab(landingTabForRole(staffRoleRef.current));
+        } catch (e) {
+          setLoadingData(false);
+          setErrorMsg(e && e.message ? e.message : t.updateFailed);
+          setPhase('login');
+        } finally {
+          setSigningIn(false);
+        }
+      };
+
+      const doLogout = async () => {
+        try { await adminClient().auth.signOut(); } catch (e) {}
+        setContext(null);
+        setBranchId(null);
+        setStats(null);
+        setOrders([]);
+        setTables([]);
+        setProducts([]);
+        setRequests([]);
+        setEmail(DEMO_ADMIN_EMAIL);
+        setPassword('');
+        setErrorMsg('');
+        setPhase('login');
+      };
+
+      // ---- mutations (all real RPCs) --------------------------------------
+      const changeOrderStatus = async (orderId, next) => {
+        setBusyId(orderId);
+        setErrorMsg('');
+        try {
+          await adminRpc('admin_update_order_status', { p_order_id: orderId, p_new_status: next });
+          await loadAll();
+        } catch (e) {
+          setErrorMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setBusyId(null);
+        }
+      };
+      const changeRequestStatus = async (reqId, next) => {
+        setBusyId(reqId);
+        setErrorMsg('');
+        try {
+          await adminRpc('admin_update_service_request', { p_request_id: reqId, p_new_status: next });
+          await loadAll();
+        } catch (e) {
+          setErrorMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setBusyId(null);
+        }
+      };
+      const toggleProduct = async (product) => {
+        setBusyId(product.id);
+        setErrorMsg('');
+        try {
+          await adminRpc('admin_set_product_available', {
+            p_product_id: product.id,
+            p_available: !product.is_available
+          });
+          await loadProducts(branchRef.current);
+        } catch (e) {
+          setErrorMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setBusyId(null);
+        }
+      };
+      // ---- menu management (005) ------------------------------------------
+      const openNewProductForm = () => {
+        setErrorMsg('');
+        setImageUploadMsg('');
+        setProductForm({
+          id: null,
+          name_ar: '',
+          name_en: '',
+          priceEgp: '',
+          category_id: categories.length > 0 ? categories[0].id : '',
+          station_id: '',
+          desc_ar: '',
+          desc_en: '',
+          image_url: '',
+          is_available: true,
+          is_featured: false
+        });
+      };
+      const openEditProductForm = (p) => {
+        setErrorMsg('');
+        setImageUploadMsg('');
+        setProductForm({
+          id: p.id,
+          name_ar: p.name_ar || '',
+          name_en: p.name_en || '',
+          priceEgp: String(Number(p.price_cents || 0) / 100),
+          category_id: p.category_id || '',
+          station_id: p.station_id || '',
+          desc_ar: p.desc_ar || '',
+          desc_en: p.desc_en || '',
+          image_url: p.image_url || '',
+          is_available: p.is_available !== false,
+          is_featured: !!p.is_featured
+        });
+      };
+      // ---- product image upload (007) -----------------------------------
+      // Uploads the picked file to the public 'product-images' Storage
+      // bucket (staff-only write, enforced by Storage RLS) and fills the
+      // form's image_url with the public URL. The product itself is only
+      // saved when the user clicks Save — the upload alone changes
+      // nothing in the database.
+      const handleImageFile = async (file) => {
+        setImageUploadMsg('');
+        if (!file) return;
+        if (!file.type || file.type.indexOf('image/') !== 0) {
+          setImageUploadMsg(t.imageNotImage);
+          return;
+        }
+        if (file.size > 5 * 1024 * 1024) {
+          setImageUploadMsg(t.imageTooBig);
+          return;
+        }
+        setUploadingImage(true);
+        try {
+          const ext = ((file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '')) || 'jpg';
+          const safeBase = (file.name.replace(/\.[^.]*$/, '').toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/-+/g, '-').slice(0, 40)) || 'image';
+          const uuid = (window.crypto && window.crypto.randomUUID) ? window.crypto.randomUUID() : ('img-' + Date.now() + '-' + Math.floor(Math.random() * 1000000000));
+          const path = 'products/' + branchRef.current + '/' + uuid + '-' + safeBase + '.' + ext;
+          const up = await adminClient().storage.from('product-images').upload(path, file, { cacheControl: '3600', upsert: false });
+          if (up.error) throw new Error(up.error.message || t.uploadFailed);
+          const pub = adminClient().storage.from('product-images').getPublicUrl(path);
+          const url = pub && pub.data && pub.data.publicUrl;
+          if (!url) throw new Error(t.uploadFailed);
+          setProductForm((f) => (f ? { ...f, image_url: url } : f));
+          setImageUploadMsg(t.imageUploaded);
+        } catch (e) {
+          setImageUploadMsg(e && e.message ? e.message : t.uploadFailed);
+        } finally {
+          setUploadingImage(false);
+        }
+      };
+      const saveProduct = async () => {
+        if (!productForm) return;
+        const priceNum = parseFloat(String(productForm.priceEgp).replace(',', '.'));
+        if (!isFinite(priceNum) || priceNum < 0) { setErrorMsg(t.invalidPrice); return; }
+        if (!productForm.name_ar.trim() || !productForm.name_en.trim() || !productForm.category_id) {
+          setErrorMsg(t.updateFailed);
+          return;
+        }
+        setBusyId(productForm.id || 'new-product');
+        setErrorMsg('');
+        try {
+          // Price is typed in EGP in the form; the RPC takes integer cents.
+          await adminRpc('admin_upsert_product', {
+            p_branch_id: branchRef.current,
+            p_category_id: productForm.category_id,
+            p_name_ar: productForm.name_ar.trim(),
+            p_name_en: productForm.name_en.trim(),
+            p_price_cents: Math.round(priceNum * 100),
+            p_product_id: productForm.id || null,
+            p_station_id: productForm.station_id || null,
+            p_desc_ar: productForm.desc_ar || '',
+            p_desc_en: productForm.desc_en || '',
+            p_image_url: productForm.image_url || null,
+            p_is_available: productForm.is_available,
+            p_is_featured: productForm.is_featured
+          });
+          setProductForm(null);
+          await loadProducts(branchRef.current);
+        } catch (e) {
+          setErrorMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setBusyId(null);
+        }
+      };
+      const saveCategory = async () => {
+        if (!catNameAr.trim() || !catNameEn.trim()) return;
+        setBusyId('new-category');
+        setErrorMsg('');
+        try {
+          await adminRpc('admin_create_category', {
+            p_branch_id: branchRef.current,
+            p_name_ar: catNameAr.trim(),
+            p_name_en: catNameEn.trim()
+          });
+          setCatNameAr('');
+          setCatNameEn('');
+          setShowCategoryForm(false);
+          await loadCategories(branchRef.current);
+        } catch (e) {
+          setErrorMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setBusyId(null);
+        }
+      };
+      // ---- deletion (005) — server only allows finished orders/requests --
+      const deleteOrder = async (orderId) => {
+        setBusyId(orderId);
+        setErrorMsg('');
+        try {
+          await adminRpc('admin_delete_order', { p_order_id: orderId });
+          setConfirmDelete(null);
+          await loadAll();
+        } catch (e) {
+          setErrorMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setBusyId(null);
+        }
+      };
+      const deleteRequest = async (reqId) => {
+        setBusyId(reqId);
+        setErrorMsg('');
+        try {
+          await adminRpc('admin_delete_service_request', { p_request_id: reqId });
+          setConfirmDelete(null);
+          await loadAll();
+        } catch (e) {
+          setErrorMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setBusyId(null);
+        }
+      };
+      // ---- deletion (008) — product delete, blocked while in a live order
+      const deleteProduct = async (productId) => {
+        setBusyId(productId);
+        setErrorMsg('');
+        try {
+          await adminRpc('admin_delete_product', { p_product_id: productId });
+          setConfirmDelete(null);
+          await loadProducts(branchRef.current);
+        } catch (e) {
+          setErrorMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setBusyId(null);
+        }
+      };
+      // ---- table reset (008) — close the open session, table -> available.
+      // Blocked server-side while the session has a live order.
+      const resetTable = async (tableId) => {
+        setBusyId(tableId);
+        setErrorMsg('');
+        try {
+          await adminRpc('admin_reset_table', { p_table_id: tableId });
+          setConfirmDelete(null);
+          await loadAll();
+        } catch (e) {
+          setErrorMsg(e && e.message ? e.message : t.updateFailed);
+        } finally {
+          setBusyId(null);
+        }
+      };
+      const applyStatusFilter = async (status) => {
+        setStatusFilter(status);
+        try { await loadOrders(branchRef.current, status); } catch (e) {
+          setErrorMsg(e && e.message ? e.message : t.updateFailed);
+        }
+      };
+
+      // ---- kitchen board (009), shared by the kitchen section and the
+      // full-screen kitchen mode. Big high-contrast cards, station filter
+      // chips, live elapsed minutes, item-level advance buttons.
+      const kdsBoard = (
+        <div className="animate-fade-up">
+          <div className="flex items-center gap-2 flex-wrap mb-4">
+            <button onClick={() => setKdsStation(null)} className={'px-4 py-2 rounded-full text-sm font-bold ' + (kdsStation === null ? 'bg-[#F39C12] text-[#1D0C0F]' : 'bg-white/10 hover:bg-white/20')}>{t.kitchenAllStations}</button>
+            {stations.map((st) => (
+              <button key={st.id} onClick={() => setKdsStation(st.id)} className={'px-4 py-2 rounded-full text-sm font-bold ' + (kdsStation === st.id ? 'bg-[#F39C12] text-[#1D0C0F]' : 'bg-white/10 hover:bg-white/20')}>{st.name}</button>
+            ))}
+            <span className="ms-auto text-sm font-bold text-white/60">{kdsOrders.length} {kdsOrders.length === 1 ? t.kitchenLive : t.kitchenLivePlural}</span>
+          </div>
+          {kdsError ? (
+            <div className="bg-red-500/15 border border-red-500/40 text-red-300 text-sm rounded-xl px-4 py-3 mb-4" dir="ltr">{kdsError}</div>
+          ) : null}
+          {kdsOrders.length === 0 ? (
+            <p className="text-white/50 text-center py-10 text-lg">{t.kitchenNoOrders}</p>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {kdsOrders.map((o) => {
+                const mins = elapsedMins(o.created_at, nowTick);
+                const border = mins >= 20 ? 'border-red-500/70' : mins >= 10 ? 'border-[#F39C12]/70' : 'border-white/15';
+                return (
+                  <div key={o.id} className={'bg-[#1D0C0F] border-2 rounded-3xl p-5 ' + border}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-extrabold text-3xl">{t.orderNumber} {o.order_number}</div>
+                        <div className="font-extrabold text-xl text-[#FFB833] mt-1">{t.tableLabel} {o.table_number}</div>
+                      </div>
+                      <div className="text-center shrink-0">
+                        <div className={'text-3xl font-extrabold ' + (mins >= 20 ? 'text-red-400' : mins >= 10 ? 'text-[#FFB833]' : 'text-white')} dir="ltr">{mins}</div>
+                        <div className="text-xs font-bold text-white/60">{t.elapsedMin}</div>
+                      </div>
+                    </div>
+                    <div className="mt-2"><span className={'text-xs font-bold px-2.5 py-1 rounded-full ' + (STATUS_BADGE[o.status] || 'bg-white/10')}>{t[o.status] || o.status}</span></div>
+                    <div className="mt-4 space-y-3">
+                      {(o.items || []).map((it) => (
+                        <div key={it.id} className="bg-white/5 border border-white/10 rounded-2xl p-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-extrabold text-lg leading-snug">{lang === 'ar' ? it.product_name_ar : it.product_name_en} <span className="text-[#FFB833]">× {it.qty}</span></span>
+                            <span className={'text-xs font-bold px-2 py-1 rounded-full whitespace-nowrap ' + (STATUS_BADGE[it.status] || 'bg-white/10')}>{t[it.status] || it.status}</span>
+                          </div>
+                          {(it.options || []).length > 0 ? <p className="text-sm text-white/60 mt-1">{(it.options || []).map((oo) => lang === 'ar' ? oo.option_name_ar : oo.option_name_en).join('، ')}</p> : null}
+                          {it.notes ? <p className="text-sm text-white/60 mt-1">— {it.notes}</p> : null}
+                          <p className="text-xs text-white/50 mt-1">{it.station_name || t.noStationTag}</p>
+                          <div className="flex gap-2 mt-2 flex-wrap">
+                            {kdsItemNext(o.status, it.status).map((next) => (
+                              <button key={next} disabled={busyId === it.id} onClick={() => changeItemStatus(it.id, next)} className={'px-4 py-2 rounded-full text-sm font-bold disabled:opacity-50 ' + (next === 'cancelled' ? 'bg-red-500/20 text-red-300 hover:bg-red-500/30' : 'bg-[#F39C12] text-[#1D0C0F] hover:bg-[#FFB833]')}>{t[ORDER_ACTION_LABEL[next]] || next}</button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    {o.status === 'new' ? (
+                      <p className="text-xs text-[#FFB833] font-bold mt-3">{t.kdsConfirmFirst}</p>
+                    ) : null}
+                    <div className="flex gap-2 mt-4 flex-wrap">
+                      {(ORDER_NEXT[o.status] || []).map((next) => (
+                        <button key={next} disabled={busyId === o.id} onClick={() => { changeOrderStatus(o.id, next).then(() => loadKds()); }} className={'px-4 py-2 rounded-full text-sm font-bold disabled:opacity-50 ' + (next === 'cancelled' ? 'bg-red-500/20 text-red-300 hover:bg-red-500/30' : 'bg-white/10 hover:bg-white/20')}>{t[ORDER_ACTION_LABEL[next]] || next}</button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      );
+
+      // ---- render: setup / login ------------------------------------------
+      if (phase === 'setup') {
+        return (
+          <div className="min-h-screen flex items-center justify-center px-4">
+            <div className="max-w-lg w-full bg-[#1D0C0F] border border-[#F39C12]/30 rounded-3xl p-8 text-center animate-fade-up">
+              <div className="w-14 h-14 mx-auto rounded-full bg-[#F39C12]/15 text-[#F39C12] flex items-center justify-center"><Icon name="coffee" className="w-7 h-7" /></div>
+              <h1 className="font-serif text-3xl font-bold mt-4">Aroma &amp; Velvet</h1>
+              <p className="text-white/70 mt-2">{t.setupTitle}</p>
+              <p className="text-white/50 text-sm mt-2">{t.setupText}</p>
+              <button onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} className="mt-6 px-5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-sm font-bold">{lang === 'ar' ? 'English' : 'العربية'}</button>
+            </div>
+          </div>
+        );
+      }
+
+      if (phase === 'login' || phase === 'boot' || phase === 'loading') {
+        const busy = phase === 'boot' || phase === 'loading';
+        return (
+          <div className="min-h-screen flex items-center justify-center px-4">
+            <div className="max-w-md w-full bg-[#1D0C0F] border border-[#F39C12]/30 rounded-3xl p-8 animate-fade-up">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-full bg-[#F39C12] text-[#1D0C0F] flex items-center justify-center"><Icon name="coffee" className="w-6 h-6" /></div>
+                  <div>
+                    <h1 className="font-serif text-2xl font-bold leading-tight">Aroma &amp; Velvet</h1>
+                    <p className="text-[#F39C12] text-sm font-bold">{t.adminTitle}</p>
+                  </div>
+                </div>
+                <button onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-sm font-bold">{lang === 'ar' ? 'EN' : 'عربي'}</button>
+              </div>
+              <h2 className="text-xl font-extrabold mt-6">{t.loginTitle}</h2>
+              <p className="text-white/60 text-sm mt-1 leading-relaxed">{t.loginSub}</p>
+              {busy ? (
+                <div className="flex flex-col items-center py-10"><div className="spinner"></div><p className="text-white/60 mt-4 text-sm">{t.loading}</p></div>
+              ) : (
+                <div className="mt-6 space-y-4">
+                  <div>
+                    <label className="block text-sm font-bold text-white/70 mb-1">{t.email}</label>
+                    <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={DEMO_ADMIN_EMAIL} dir="ltr" autoComplete="username" className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-3 outline-none focus:border-[#F39C12]" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-bold text-white/70 mb-1">{t.password}</label>
+                    <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && email && password) doLogin(); }} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-3 outline-none focus:border-[#F39C12]" />
+                  </div>
+                  {errorMsg ? (
+                    <div className="bg-red-500/15 border border-red-500/40 text-red-300 text-sm rounded-xl px-4 py-3" dir="ltr">{errorMsg}</div>
+                  ) : null}
+                  <button onClick={doLogin} disabled={signingIn || !email || !password} className="w-full bg-[#F39C12] hover:bg-[#FFB833] disabled:opacity-50 text-[#1D0C0F] font-extrabold rounded-xl py-3">
+                    {signingIn ? t.loggingIn : t.loginBtn}
+                  </button>
+                  <div className="bg-white/5 border border-white/10 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-white/50 text-xs font-bold">{t.demoAccount}</p>
+                      <p className="text-white/85 text-sm font-bold break-all" dir="ltr">{DEMO_ADMIN_EMAIL}</p>
+                    </div>
+                    <button type="button" onClick={() => setEmail(DEMO_ADMIN_EMAIL)} className="shrink-0 px-4 py-2 rounded-full bg-[#F39C12]/15 hover:bg-[#F39C12]/25 text-[#FFB833] text-sm font-extrabold border border-[#F39C12]/30">
+                      {t.autofillEmail}
+                    </button>
+                  </div>
+                </div>
+              )}
+              <p className="text-white/40 text-xs text-center mt-6">{t.demoNote}</p>
+            </div>
+          </div>
+        );
+      }
+
+      if (phase === 'error') {
+        return (
+          <div className="min-h-screen flex items-center justify-center px-4">
+            <div className="max-w-md w-full bg-[#1D0C0F] border border-red-500/40 rounded-3xl p-8 text-center animate-fade-up">
+              <h1 className="font-serif text-2xl font-bold">Aroma &amp; Velvet</h1>
+              <p className="text-red-300 text-sm mt-4" dir="ltr">{errorMsg || t.updateFailed}</p>
+              <button onClick={doLogout} className="mt-6 px-6 py-3 rounded-full bg-[#F39C12] text-[#1D0C0F] font-extrabold">{t.retry}</button>
+            </div>
+          </div>
+        );
+      }
+
+      // ---- kitchen mode: full-screen KDS, sidebar + header hidden --------
+      if (kitchenMode && phase === 'ready') {
+        return (
+          <div className="min-h-screen bg-[#212121] text-white">
+            <header className="sticky top-0 z-40 bg-[#212121]/95 backdrop-blur border-b border-white/10">
+              <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-full bg-[#F39C12] text-[#1D0C0F] flex items-center justify-center"><Icon name="pot" className="w-6 h-6" /></div>
+                  <div>
+                    <h1 className="font-serif text-xl font-bold leading-tight">{t.kitchenTitle}</h1>
+                    <p className="text-white/60 text-xs">{branchName}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => loadKds()} className="flex items-center gap-1 px-3 py-2 rounded-full bg-white/10 hover:bg-white/20 text-sm font-bold"><Icon name="refresh" className="w-4 h-4" /> {t.refresh}</button>
+                  <button onClick={() => setKitchenMode(false)} className="px-4 py-2 rounded-full bg-[#F39C12] text-[#1D0C0F] text-sm font-bold hover:bg-[#FFB833]">{t.exitKitchenMode}</button>
+                </div>
+              </div>
+            </header>
+            <main className="px-4 py-6 max-w-[1600px] mx-auto">
+              {errorMsg ? (
+                <div className="bg-red-500/15 border border-red-500/40 text-red-300 text-sm rounded-xl px-4 py-3 mb-4" dir="ltr">{errorMsg}</div>
+              ) : null}
+              {kdsBoard}
+
+          </main>
+          </div>
+        );
+      }
+
+      // ---- render: dashboard ----------------------------------------------
+      const staff = context ? context.staff : {};
+      const branchName = context && context.branch ? context.branch.name : '';
+      const productsByCategory = {};
+      products.forEach((p) => {
+        const key = (lang === 'ar' ? p.category_ar : p.category_en) || p.category_en || '';
+        if (!productsByCategory[key]) productsByCategory[key] = [];
+        productsByCategory[key].push(p);
+      });
+
+      const statCards = [
+        { label: t.todayRevenue, value: stats ? fmtCents(stats.today_revenue_cents, currency) : '—', icon: 'money' },
+        { label: t.todayOrders, value: stats ? String(stats.today_orders) : '—', icon: 'receipt' },
+        { label: t.openOrders, value: stats ? String(stats.open_orders) : '—', icon: 'clock' },
+        { label: t.occupiedTables, value: stats ? (stats.occupied_tables + ' / ' + stats.total_tables) : '—', icon: 'table' },
+        { label: t.pendingRequests, value: stats ? String(stats.pending_requests) : '—', icon: 'bell' }
+      ];
+
+      // ---- unified hub navigation -----------------------------------------
+      const NAV_ITEMS = [
+        { id: 'overview', label: t.tabOverview, icon: 'grid' },
+        { id: 'orders', label: t.tabOrders, icon: 'receipt' },
+        { id: 'kitchen', label: t.tabKitchen, icon: 'pot' },
+        { id: 'tables', label: t.tabTables, icon: 'table' },
+        { id: 'menu', label: t.tabMenu, icon: 'menu' },
+        { id: 'requests', label: t.tabRequests, icon: 'bell' },
+        { id: 'cashier', label: t.tabCashier, icon: 'receipt' },
+        { id: 'qr', label: t.tabQr, icon: 'qr' },
+        { id: 'settings', label: t.tabSettings, icon: 'sliders' }
+      ];
+      // Shared by the desktop sidebar and the mobile drawer.
+      const sidebarNav = (
+        <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+          {NAV_ITEMS.map((item) => (
+            <button key={item.id} onClick={() => { setTab(item.id); setSidebarOpen(false); }} className={'w-full flex items-center gap-3 px-4 py-3 rounded-2xl font-bold text-sm ' + (tab === item.id ? 'bg-[#F39C12] text-[#1D0C0F]' : 'text-white/80 hover:bg-white/10')}>
+              <Icon name={item.icon} className="w-5 h-5 shrink-0" /> {item.label}
+              {item.id === 'requests' && stats && stats.pending_requests > 0 ? (
+                <span className="ms-auto bg-red-500 text-white text-xs rounded-full px-2 py-0.5">{stats.pending_requests}</span>
+              ) : null}
+              {item.id === 'kitchen' && stats && stats.open_orders > 0 ? (
+                <span className="ms-auto bg-red-500 text-white text-xs rounded-full px-2 py-0.5">{stats.open_orders}</span>
+              ) : null}
+              {item.id === 'cashier' && cashierBoard.some((sb) => sb.remaining_cents > 0) ? (
+                <span className="ms-auto bg-red-500 text-white text-xs rounded-full px-2 py-0.5">{cashierBoard.filter((sb) => sb.remaining_cents > 0).length}</span>
+              ) : null}
+            </button>
+          ))}
+        </nav>
+      );
+      const canEditSettings = staff.role === 'owner' || staff.role === 'admin';
+
+      return (
+        <div className="min-h-screen md:flex">
+          {/* Mobile drawer: same navigation as the desktop sidebar. */}
+          {sidebarOpen && (
+            <div className="fixed inset-0 z-50 md:hidden">
+              <div className="absolute inset-0 bg-black/60" onClick={() => setSidebarOpen(false)}></div>
+              <div className="absolute inset-y-0 start-0 w-72 max-w-[85vw] bg-[#1D0C0F] border-e border-white/10 flex flex-col">
+                <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
+                  <span className="font-serif text-lg font-bold">Aroma &amp; Velvet</span>
+                  <button onClick={() => setSidebarOpen(false)} className="px-3 py-2 rounded-full bg-white/10 hover:bg-white/20"><Icon name="x" className="w-5 h-5" /></button>
+                </div>
+                {sidebarNav}
+              </div>
+            </div>
+          )}
+          {/* Desktop sidebar: right in RTL, left in LTR (flex + dir). */}
+          <aside className="hidden md:flex md:flex-col w-64 lg:w-72 shrink-0 bg-[#1D0C0F] border-e border-white/10 sticky top-0 h-screen no-print">
+            <div className="flex items-center gap-3 px-5 py-4 border-b border-white/10">
+              <div className="w-11 h-11 rounded-full bg-[#F39C12] text-[#1D0C0F] flex items-center justify-center shrink-0"><Icon name="coffee" className="w-6 h-6" /></div>
+              <div className="min-w-0">
+                <p className="font-serif text-lg font-bold leading-tight truncate">Aroma &amp; Velvet</p>
+                <p className="text-white/60 text-xs truncate">{branchName}</p>
+              </div>
+            </div>
+            {sidebarNav}
+            <div className="p-4 border-t border-white/10 text-xs text-white/50">
+              <p className="font-bold text-white/70 text-sm">{staff.display_name || ''}</p>
+              <p>{staff.role || ''}</p>
+            </div>
+          </aside>
+          <div className="flex-1 min-w-0 flex flex-col">
+          <header className="sticky top-0 z-40 bg-[#212121]/95 backdrop-blur border-b border-white/10">
+            <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-3">
+                <button onClick={() => setSidebarOpen(true)} className="md:hidden px-3 py-2 rounded-full bg-white/10 hover:bg-white/20"><Icon name="menu" className="w-5 h-5" /></button>
+                <div className="w-11 h-11 rounded-full bg-[#F39C12] text-[#1D0C0F] flex items-center justify-center"><Icon name="coffee" className="w-6 h-6" /></div>
+                <div>
+                  <h1 className="font-serif text-xl font-bold leading-tight">Aroma &amp; Velvet <span className="text-[#F39C12] text-sm font-sans">· {t.adminTitle}</span></h1>
+                  <p className="text-white/60 text-xs">{branchName} · {staff.display_name || ''} ({staff.role || ''})</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={() => loadAll()} className="flex items-center gap-1 px-3 py-2 rounded-full bg-white/10 hover:bg-white/20 text-sm font-bold"><Icon name="refresh" className="w-4 h-4" /> {t.refresh}</button>
+                <button onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} className="px-3 py-2 rounded-full bg-white/10 hover:bg-white/20 text-sm font-bold">{lang === 'ar' ? 'EN' : 'عربي'}</button>
+                <button onClick={doLogout} className="flex items-center gap-1 px-3 py-2 rounded-full bg-red-500/20 hover:bg-red-500/30 text-red-300 text-sm font-bold"><Icon name="logout" className="w-4 h-4" /> {t.logout}</button>
+              </div>
+            </div>
+          </header>
+
+          <main className="max-w-7xl mx-auto px-4 py-6">
+            {errorMsg ? (
+              <div className="bg-red-500/15 border border-red-500/40 text-red-300 text-sm rounded-xl px-4 py-3 mb-4" dir="ltr">{errorMsg}</div>
+            ) : null}
+
+            {loadingData ? (
+              <div className="flex flex-col items-center py-16"><div className="spinner"></div><p className="text-white/60 mt-4 text-sm">{t.loading}</p></div>
+            ) : null}
+
+            {tab === 'overview' && (
+              <section className="mt-4 animate-fade-up">
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-3 no-print">
+                  {statCards.map((c) => (
+                    <div key={c.label} className="bg-[#1D0C0F] border border-white/10 rounded-2xl p-4">
+                      <div className="flex items-center gap-2 text-white/60 text-xs font-bold"><Icon name={c.icon} className="w-4 h-4 text-[#F39C12]" /> {c.label}</div>
+                      {/* dir="ltr": in the RTL page the "1 / 10" tables value
+                          was bidi-flipped to "10 / 1" live (2026-11-30). The
+                          computation was already occupied/total. */}
+                      <div className="text-2xl font-extrabold mt-2 text-right" dir="ltr">{c.value}</div>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-white/40 text-xs mt-2 flex items-center gap-1 no-print"><span className="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span> {t.autoRefresh}</p>
+                <div className="grid md:grid-cols-2 gap-4 mt-6">
+                  <div className="bg-[#1D0C0F] border border-white/10 rounded-2xl p-4">
+                    <div className="flex items-center justify-between mb-3">
+                      <h3 className="font-extrabold text-lg">{t.recentOrders}</h3>
+                      <button onClick={() => setTab('orders')} className="text-sm font-bold text-[#FFB833]">{t.viewAll}</button>
+                    </div>
+                    {orders.length === 0 ? (
+                      <p className="text-white/50 text-sm">{t.noOrders}</p>
+                    ) : orders.slice(0, 5).map((o) => (
+                      <div key={o.id} className="flex items-center justify-between gap-2 py-2 border-b border-white/5 last:border-0">
+                        <span className="font-bold text-sm">{t.orderNumber} {o.order_number} · {t.tableLabel} {o.table_number}</span>
+                        <span className={'text-xs font-bold px-2.5 py-1 rounded-full ' + (STATUS_BADGE[o.status] || 'bg-white/10')}>{t[o.status] || o.status}</span>
+                        <span className="text-[#FFB833] font-bold text-sm whitespace-nowrap">{fmtCents(o.total_cents, currency)}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="bg-[#1D0C0F] border border-white/10 rounded-2xl p-4">
+                    <div className="flex items-center justify-between mb-3">
+                      <h3 className="font-extrabold text-lg">{t.recentRequests}</h3>
+                      <button onClick={() => setTab('requests')} className="text-sm font-bold text-[#FFB833]">{t.viewAll}</button>
+                    </div>
+                    {requests.filter((r) => r.status === 'pending' || r.status === 'accepted' || r.status === 'in_progress').length === 0 ? (
+                      <p className="text-white/50 text-sm">{t.noRequests}</p>
+                    ) : requests.filter((r) => r.status === 'pending' || r.status === 'accepted' || r.status === 'in_progress').slice(0, 5).map((r) => (
+                      <div key={r.id} className="flex items-center justify-between gap-2 py-2 border-b border-white/5 last:border-0">
+                        <span className="font-bold text-sm">{t[r.type] || r.type} · {t.tableLabel} {r.table_number}</span>
+                        <span className={'text-xs font-bold px-2.5 py-1 rounded-full ' + (STATUS_BADGE[r.status] || 'bg-white/10')}>{t[r.status] || r.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {tab === 'orders' && (
+              <section className="mt-4 animate-fade-up">
+                <div className="flex items-center gap-2 mb-3 flex-wrap">
+                  <span className="text-sm font-bold text-white/70">{t.allStatuses}:</span>
+                  <button onClick={() => applyStatusFilter('')} className={'px-3 py-1.5 rounded-full text-sm font-bold ' + (statusFilter === '' ? 'bg-[#F39C12] text-[#1D0C0F]' : 'bg-white/10')}>{t.allStatuses}</button>
+                  {ORDER_STATUSES.map((s) => (
+                    <button key={s} onClick={() => applyStatusFilter(s)} className={'px-3 py-1.5 rounded-full text-sm font-bold ' + (statusFilter === s ? 'bg-[#F39C12] text-[#1D0C0F]' : 'bg-white/10')}>{t[s]}</button>
+                  ))}
+                </div>
+                {orders.length === 0 ? (
+                  <p className="text-white/50 text-center py-10">{t.noOrders}</p>
+                ) : [...orders].sort((a, b) => ((a.status === 'ready' ? 0 : 1) - (b.status === 'ready' ? 0 : 1))).map((o) => (
+                  <div key={o.id} className={'bg-[#1D0C0F] rounded-2xl p-4 mb-3 ' + (o.status === 'ready' ? 'border-2 border-emerald-500/80' : 'border border-white/10')}>
+                    <div className="flex items-start justify-between gap-3 flex-wrap">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-extrabold text-lg">{t.orderNumber} {o.order_number}</span>
+                          <span className={'text-xs font-bold px-2.5 py-1 rounded-full ' + (STATUS_BADGE[o.status] || 'bg-white/10')}>{t[o.status] || o.status}</span>
+                          {o.status === 'ready' ? <span className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-emerald-500 text-white">{t.readyToServe}</span> : null}
+                          <span className="text-white/60 text-sm">{t.tableLabel} {o.table_number}</span>
+                        </div>
+                        <p className="text-white/50 text-xs mt-1">{t.createdAt}: {fmtTime(o.created_at, lang)}</p>
+                      </div>
+                      <div className="text-left">
+                        <div className="font-extrabold text-[#FFB833] text-lg">{fmtCents(o.total_cents, currency)}</div>
+                      </div>
+                    </div>
+                    <div className="mt-3 space-y-1">
+                      {(o.items || []).map((it) => (
+                        <div key={it.id} className="flex justify-between gap-2 text-sm text-white/80">
+                          <span>{lang === 'ar' ? it.product_name_ar : it.product_name_en} × {it.qty}
+                            {(it.options || []).length > 0 ? <span className="text-white/50"> ({(it.options || []).map((oo) => lang === 'ar' ? oo.option_name_ar : oo.option_name_en).join('، ')})</span> : null}
+                            {it.notes ? <span className="text-white/50"> — {it.notes}</span> : null}
+                          </span>
+                          <span className="whitespace-nowrap">{fmtCents(it.unit_price_cents * it.qty, currency)}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex gap-2 mt-3 flex-wrap">
+                      {(ORDER_NEXT[o.status] || []).map((next) => (
+                        <button key={next} disabled={busyId === o.id} onClick={() => changeOrderStatus(o.id, next)}
+                          className={'px-4 py-2 rounded-full text-sm font-bold disabled:opacity-50 ' + (next === 'cancelled' ? 'bg-red-500/20 text-red-300 hover:bg-red-500/30' : 'bg-[#F39C12] text-[#1D0C0F] hover:bg-[#FFB833]')}>
+                          {t[ORDER_ACTION_LABEL[next]] || next}
+                        </button>
+                      ))}
+                      {/* Delete is only offered for finished orders (served /
+                          cancelled) — the server rejects live orders (005). */}
+                      {(o.status === 'served' || o.status === 'cancelled') && (
+                        confirmDelete && confirmDelete.kind === 'order' && confirmDelete.id === o.id ? (
+                          <span className="flex gap-2 items-center flex-wrap">
+                            <span className="text-red-300 text-xs font-bold">{t.confirmDeleteOrder}</span>
+                            <button disabled={busyId === o.id} onClick={() => deleteOrder(o.id)} className="px-4 py-2 rounded-full text-sm font-bold bg-red-600 text-white disabled:opacity-50">{t.confirmDelete}</button>
+                            <button onClick={() => setConfirmDelete(null)} className="px-4 py-2 rounded-full text-sm font-bold bg-white/10">{t.cancel}</button>
+                          </span>
+                        ) : (
+                          <button onClick={() => setConfirmDelete({ kind: 'order', id: o.id })} className="px-4 py-2 rounded-full text-sm font-bold bg-red-500/20 text-red-300 hover:bg-red-500/30">{t.deleteBtn}</button>
+                        )
+                      )}
+                      {/* Table ready: only once the order is served — the
+                          table can then take a new customer. The server
+                          blocks the reset while any live order remains. */}
+                      {o.status === 'served' && (
+                        confirmDelete && confirmDelete.kind === 'table' && confirmDelete.id === o.table_id ? (
+                          <span className="flex gap-2 items-center flex-wrap">
+                            <span className="text-[#FFB833] text-xs font-bold">{t.resetTableConfirm}</span>
+                            <button disabled={busyId === o.table_id} onClick={() => resetTable(o.table_id)} className="px-4 py-2 rounded-full text-sm font-bold bg-[#F39C12] text-[#1D0C0F] disabled:opacity-50">{t.resetTableBtn}</button>
+                            <button onClick={() => setConfirmDelete(null)} className="px-4 py-2 rounded-full text-sm font-bold bg-white/10">{t.cancel}</button>
+                          </span>
+                        ) : (
+                          <button disabled={busyId === o.table_id} onClick={() => setConfirmDelete({ kind: 'table', id: o.table_id })} className="px-4 py-2 rounded-full text-sm font-bold bg-[#F39C12]/20 text-[#FFB833] hover:bg-[#F39C12]/30 disabled:opacity-50">{t.resetTableBtn}</button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {tab === 'kitchen' && (
+              <section className="mt-4 animate-fade-up">
+                <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+                  <h2 className="font-extrabold text-xl">{t.kitchenTitle}</h2>
+                  <button onClick={() => setKitchenMode(true)} className="px-5 py-2.5 rounded-full font-bold text-sm bg-[#F39C12] text-[#1D0C0F] hover:bg-[#FFB833]">{t.kitchenMode}</button>
+                </div>
+                {kdsBoard}
+              </section>
+            )}
+
+            {tab === 'tables' && (
+              <section className="mt-4 animate-fade-up">
+                {tables.length === 0 ? (
+                  <p className="text-white/50 text-center py-10">{t.noTables}</p>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+                    {tables.map((tb) => (
+                      <div key={tb.id} className={'border rounded-2xl p-4 ' + (TABLE_BADGE[tb.status] || 'bg-white/5 border-white/10')}>
+                        <div className="flex items-center justify-between">
+                          <span className="font-extrabold text-xl">{tb.number}</span>
+                          <span className="text-xs font-bold">{t[TABLE_STATUS_LABEL[tb.status]] || tb.status}</span>
+                        </div>
+                        <p className="text-xs opacity-70 mt-1">{tb.floor || ''}{tb.capacity ? ' · ' + tb.capacity : ''}</p>
+                        {tb.open_session_id ? <p className="text-xs mt-2 opacity-80">{t.sessionOpen}: {shortId(tb.open_session_id)}</p> : null}
+                        {/* Table ready: only on occupied tables. Closes
+                            the open session and frees the table for a new
+                            customer; the server blocks it while a live
+                            order remains on the session. */}
+                        {tb.status === 'occupied' && (
+                          confirmDelete && confirmDelete.kind === 'table' && confirmDelete.id === tb.id ? (
+                            <span className="flex flex-col gap-1 mt-3">
+                              <span className="text-[#FFB833] text-xs font-bold">{t.resetTableConfirm}</span>
+                              <span className="flex gap-2">
+                                <button disabled={busyId === tb.id} onClick={() => resetTable(tb.id)} className="px-3 py-1.5 rounded-full text-xs font-bold bg-[#F39C12] text-[#1D0C0F] disabled:opacity-50">{t.resetTableBtn}</button>
+                                <button onClick={() => setConfirmDelete(null)} className="px-3 py-1.5 rounded-full text-xs font-bold bg-white/10">{t.cancel}</button>
+                              </span>
+                            </span>
+                          ) : (
+                            <button disabled={busyId === tb.id} onClick={() => setConfirmDelete({ kind: 'table', id: tb.id })} className="mt-3 px-3 py-1.5 rounded-full text-xs font-bold bg-[#F39C12]/20 text-[#FFB833] hover:bg-[#F39C12]/30 disabled:opacity-50">{t.resetTableBtn}</button>
+                          )
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {tab === 'menu' && (
+              <section className="mt-4 animate-fade-up">
+                <div className="flex gap-2 mb-4 flex-wrap">
+                  <button onClick={openNewProductForm} className="px-5 py-2.5 rounded-full font-bold text-sm bg-[#F39C12] text-[#1D0C0F] hover:bg-[#FFB833]">+ {t.addProduct}</button>
+                  <button onClick={() => { setErrorMsg(''); setShowCategoryForm(!showCategoryForm); }} className="px-5 py-2.5 rounded-full font-bold text-sm bg-white/10 hover:bg-white/20">+ {t.addCategory}</button>
+                </div>
+
+                {showCategoryForm && (
+                  <div className="bg-[#1D0C0F] border border-[#F39C12]/40 rounded-2xl p-4 mb-4">
+                    <h3 className="font-extrabold text-lg mb-3">{t.newCategoryTitle}</h3>
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-sm font-bold text-white/70 mb-1">{t.nameAr}</label>
+                        <input type="text" value={catNameAr} onChange={(e) => setCatNameAr(e.target.value)} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]" />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-bold text-white/70 mb-1">{t.nameEn}</label>
+                        <input type="text" value={catNameEn} onChange={(e) => setCatNameEn(e.target.value)} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]" />
+                      </div>
+                    </div>
+                    <div className="flex gap-2 mt-3">
+                      <button disabled={busyId === 'new-category' || !catNameAr.trim() || !catNameEn.trim()} onClick={saveCategory} className="px-5 py-2.5 rounded-full font-bold text-sm bg-[#F39C12] text-[#1D0C0F] disabled:opacity-50">{t.save}</button>
+                      <button onClick={() => setShowCategoryForm(false)} className="px-5 py-2.5 rounded-full font-bold text-sm bg-white/10">{t.cancel}</button>
+                    </div>
+                  </div>
+                )}
+
+                {productForm && !productForm.id ? productFormPanel : null}
+
+                {products.length === 0 ? (
+                  <p className="text-white/50 text-center py-10">{t.noProducts}</p>
+                ) : Object.keys(productsByCategory).map((cat) => (
+                  <div key={cat} className="mb-6">
+                    <h3 className="font-extrabold text-lg text-[#FFB833] mb-2">{cat}</h3>
+                    {productsByCategory[cat].map((p) => (
+                      <React.Fragment key={p.id}>
+                      <div className="flex items-center justify-between gap-3 bg-[#1D0C0F] border border-white/10 rounded-2xl px-4 py-3 mb-2">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {p.image_url ? (
+                            <img src={p.image_url} alt="" className="w-12 h-12 object-cover rounded-xl shrink-0" onError={(e) => { e.target.style.display = 'none'; }} />
+                          ) : null}
+                          <div>
+                            <p className="font-bold">{lang === 'ar' ? p.name_ar : p.name_en} <span className="text-white/50 text-sm">/ {lang === 'ar' ? p.name_en : p.name_ar}</span></p>
+                            <p className="text-[#FFB833] font-bold text-sm">{fmtCents(p.price_cents, currency)}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button onClick={() => openEditProductForm(p)} className="px-4 py-2 rounded-full text-sm font-bold bg-white/10 hover:bg-white/20">{t.editProduct}</button>
+                          <button disabled={busyId === p.id} onClick={() => toggleProduct(p)}
+                            className={'px-4 py-2 rounded-full text-sm font-bold disabled:opacity-50 ' + (p.is_available ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300')}>
+                            {p.is_available ? t.available : t.unavailable}
+                          </button>
+                          {/* Delete (008): the server blocks it while the
+                              product is in a live order, and shows the
+                              real error above the dashboard. */}
+                          {confirmDelete && confirmDelete.kind === 'product' && confirmDelete.id === p.id ? (
+                            <span className="flex gap-2 items-center flex-wrap">
+                              <span className="text-red-300 text-xs font-bold">{t.confirmDeleteProduct}</span>
+                              <button disabled={busyId === p.id} onClick={() => deleteProduct(p.id)} className="px-4 py-2 rounded-full text-sm font-bold bg-red-600 text-white disabled:opacity-50">{t.confirmDelete}</button>
+                              <button onClick={() => setConfirmDelete(null)} className="px-4 py-2 rounded-full text-sm font-bold bg-white/10">{t.cancel}</button>
+                            </span>
+                          ) : (
+                            <button onClick={() => setConfirmDelete({ kind: 'product', id: p.id })} className="px-4 py-2 rounded-full text-sm font-bold bg-red-500/20 text-red-300 hover:bg-red-500/30">{t.deleteBtn}</button>
+                          )}
+                        </div>
+                      </div>
+                      {productForm && productForm.id === p.id ? productFormPanel : null}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {tab === 'requests' && (
+              <section className="mt-4 animate-fade-up">
+                {requests.length === 0 ? (
+                  <p className="text-white/50 text-center py-10">{t.noRequests}</p>
+                ) : requests.map((r) => (
+                  <div key={r.id} className="bg-[#1D0C0F] border border-white/10 rounded-2xl p-4 mb-3">
+                    <div className="flex items-start justify-between gap-3 flex-wrap">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-extrabold">{t[r.type] || r.type}</span>
+                          <span className={'text-xs font-bold px-2.5 py-1 rounded-full ' + (STATUS_BADGE[r.status] || 'bg-white/10')}>{t[r.status] || r.status}</span>
+                          <span className="text-white/60 text-sm">{t.tableLabel} {r.table_number}</span>
+                        </div>
+                        {r.note ? <p className="text-white/70 text-sm mt-1">{r.note}</p> : null}
+                        <p className="text-white/50 text-xs mt-1">{fmtTime(r.created_at, lang)}</p>
+                      </div>
+                    </div>
+                    <div className="flex gap-2 mt-3 flex-wrap">
+                      {(REQUEST_NEXT[r.status] || []).map((next) => (
+                        <button key={next} disabled={busyId === r.id} onClick={() => changeRequestStatus(r.id, next)}
+                          className={'px-4 py-2 rounded-full text-sm font-bold disabled:opacity-50 ' + (next === 'cancelled' ? 'bg-red-500/20 text-red-300 hover:bg-red-500/30' : 'bg-[#F39C12] text-[#1D0C0F] hover:bg-[#FFB833]')}>
+                          {t[REQUEST_ACTION_LABEL[next]] || next}
+                        </button>
+                      ))}
+                      {/* Delete is only offered for finished requests
+                          (completed / cancelled) — the server rejects open
+                          ones (005). */}
+                      {(r.status === 'completed' || r.status === 'cancelled') && (
+                        confirmDelete && confirmDelete.kind === 'request' && confirmDelete.id === r.id ? (
+                          <span className="flex gap-2 items-center flex-wrap">
+                            <span className="text-red-300 text-xs font-bold">{t.confirmDeleteRequest}</span>
+                            <button disabled={busyId === r.id} onClick={() => deleteRequest(r.id)} className="px-4 py-2 rounded-full text-sm font-bold bg-red-600 text-white disabled:opacity-50">{t.confirmDelete}</button>
+                            <button onClick={() => setConfirmDelete(null)} className="px-4 py-2 rounded-full text-sm font-bold bg-white/10">{t.cancel}</button>
+                          </span>
+                        ) : (
+                          <button onClick={() => setConfirmDelete({ kind: 'request', id: r.id })} className="px-4 py-2 rounded-full text-sm font-bold bg-red-500/20 text-red-300 hover:bg-red-500/30">{t.deleteBtn}</button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {tab === 'cashier' && (
+              <section className="mt-4 animate-fade-up">
+                <div className="no-print">
+                  <h2 className="font-extrabold text-xl mb-1">{t.cashierTitle}</h2>
+                  <p className="text-white/60 text-sm mb-4 max-w-2xl leading-relaxed">{t.cashierSub}</p>
+                </div>
+
+                {/* Cashier shift: open/close + totals for the shift window. */}
+                <div className="bg-[#1D0C0F] border border-white/10 rounded-2xl p-4 mb-4 no-print">
+                  <h3 className="font-extrabold text-lg mb-2">{t.cashierShift}</h3>
+                  {!shift ? (
+                    <div>
+                      <p className="text-white/60 text-sm mb-3">{t.shiftNoOpen}</p>
+                      <div className="flex gap-2 flex-wrap items-end">
+                        <div>
+                          <label className="block text-sm font-bold text-white/70 mb-1">{t.openingCash}</label>
+                          <input type="number" min="0" step="0.01" inputMode="decimal" value={shiftOpeningCash} onChange={(e) => setShiftOpeningCash(e.target.value)} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]" />
+                        </div>
+                        <button disabled={shiftBusy} onClick={openShift} className="px-5 py-2.5 rounded-full font-bold text-sm bg-[#F39C12] text-[#1D0C0F] hover:bg-[#FFB833] disabled:opacity-50">{t.openShift}</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+                        <span><b>{t.shiftOpen}</b>{shift.cashier_name ? ' · ' + shift.cashier_name : ''} · {fmtTime(shift.opened_at, lang)}</span>
+                        <span>{t.openingCash}: <b dir="ltr">{fmtCents(shift.opening_cash_cents, currency)}</b></span>
+                        <span>{t.expectedCash}: <b dir="ltr">{fmtCents(shift.expected_cash_cents, currency)}</b></span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-sm">
+                        <div>{t.methodCash}: <b dir="ltr">{fmtCents(shift.totals.cash_cents, currency)}</b></div>
+                        <div>{t.methodCard}: <b dir="ltr">{fmtCents(shift.totals.card_cents, currency)}</b></div>
+                        <div>{t.methodExternalPos}: <b dir="ltr">{fmtCents(shift.totals.external_pos_cents, currency)}</b></div>
+                        <div>{t.total}: <b dir="ltr">{fmtCents(shift.totals.total_cents, currency)}</b></div>
+                      </div>
+                      <div className="flex gap-2 flex-wrap items-end mt-3">
+                        <div>
+                          <label className="block text-sm font-bold text-white/70 mb-1">{t.actualCash}</label>
+                          <input type="number" min="0" step="0.01" inputMode="decimal" value={shiftActualCash} onChange={(e) => setShiftActualCash(e.target.value)} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]" />
+                        </div>
+                        <button disabled={shiftBusy} onClick={closeShift} className="px-5 py-2.5 rounded-full font-bold text-sm bg-[#F39C12] text-[#1D0C0F] hover:bg-[#FFB833] disabled:opacity-50">{t.closeShift}</button>
+                      </div>
+                    </div>
+                  )}
+                  {shiftMsg ? <p className="text-sm font-bold mt-3 text-emerald-400">{shiftMsg}</p> : null}
+                </div>
+
+                {cashierBill ? (
+                  <div className="no-print">
+                    <button onClick={() => { setCashierBill(null); loadCashierBoard(); }} className="px-4 py-2 rounded-full text-sm font-bold bg-white/10 hover:bg-white/20">← {t.cashierBack}</button>
+                    <div className="grid lg:grid-cols-[1fr_360px] gap-4 mt-3 items-start">
+                      <div className="bg-[#1D0C0F] border border-white/10 rounded-2xl p-4 min-w-0">
+                        <h3 className="font-extrabold text-lg mb-2">{t.cashierOrders}</h3>
+                      {cashierBill.orders.map((o) => (
+                        <div key={o.id} className="border-t border-white/10 py-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold">{t.orderNumber} {o.order_number}</span>
+                            <span className={'text-xs font-bold px-2.5 py-1 rounded-full ' + (STATUS_BADGE[o.status] || 'bg-white/10')}>{t[o.status] || o.status}</span>
+                          </div>
+                          {(o.items || []).map((it) => (
+                            <div key={it.id} className="flex items-start justify-between gap-2 mt-2 text-sm">
+                              <span>{lang === 'ar' ? it.product_name_ar : it.product_name_en} <span className="text-[#FFB833] font-bold">× {it.qty}</span>
+                                {(it.options || []).length > 0 ? <span className="text-white/50"> — {(it.options || []).map((oo) => lang === 'ar' ? oo.option_name_ar : oo.option_name_en).join('، ')}</span> : null}
+                                {it.notes ? <span className="text-white/50"> — {it.notes}</span> : null}
+                              </span>
+                              <span className="whitespace-nowrap font-bold" dir="ltr">{fmtCents(it.unit_price_cents, currency)} × {it.qty}</span>
+                            </div>
+                          ))}
+                          <p className="text-end text-sm font-bold mt-2">{t.total}: {fmtCents(o.total_cents, currency)}</p>
+                        </div>
+                      ))}
+                      </div>
+                      <div className="lg:sticky lg:top-24 self-start">
+                        <div className="bg-[#1D0C0F] border border-[#F39C12]/40 rounded-2xl p-4">
+                          <div className="flex items-start justify-between gap-3 flex-wrap">
+                            <div>
+                              <p className="font-extrabold text-2xl">{t.tableLabel} {cashierBill.session.table_number}</p>
+                              <p className="text-white/60 text-sm mt-1">{fmtTime(cashierBill.session.opened_at, lang)}</p>
+                            </div>
+                            <span className={'text-xs font-bold px-2.5 py-1 rounded-full ' + (cashierBill.remaining_cents > 0 ? 'bg-[#F39C12] text-[#1D0C0F]' : 'bg-emerald-500 text-white')}>{cashierBill.remaining_cents > 0 ? t.cashierOpenBadge : t.cashierPaidBadge}</span>
+                          </div>
+                          <div className="h-2 rounded-full bg-white/10 overflow-hidden mt-3">
+                            <div className="h-full bg-emerald-500 rounded-full" style={{ width: (cashierBill.totals.total_cents > 0 ? Math.round(cashierBill.paid_cents / cashierBill.totals.total_cents * 100) : 0) + '%' }} />
+                          </div>
+                          <div className="border-t border-white/10 pt-3 mt-3 space-y-1 text-sm">
+                        <div className="flex justify-between"><span className="text-white/70">{t.subtotal}</span><span dir="ltr">{fmtCents(cashierBill.totals.subtotal_cents, currency)}</span></div>
+                        {cashierBill.totals.discount_cents > 0 ? <div className="flex justify-between"><span className="text-white/70">{t.discount}</span><span dir="ltr">− {fmtCents(cashierBill.totals.discount_cents, currency)}</span></div> : null}
+                        <div className="flex justify-between"><span className="text-white/70">{t.tax}</span><span dir="ltr">{fmtCents(cashierBill.totals.tax_cents, currency)}</span></div>
+                        <div className="flex justify-between"><span className="text-white/70">{t.service}</span><span dir="ltr">{fmtCents(cashierBill.totals.service_cents, currency)}</span></div>
+                        <div className="flex justify-between font-extrabold text-lg"><span>{t.total}</span><span dir="ltr">{fmtCents(cashierBill.totals.total_cents, currency)}</span></div>
+                        <div className="flex justify-between text-emerald-400 font-bold"><span>{t.paid}</span><span dir="ltr">{fmtCents(cashierBill.paid_cents, currency)}</span></div>
+                        <div className="flex justify-between items-baseline font-extrabold text-2xl text-[#FFB833]"><span className="text-lg">{t.remaining}</span><span dir="ltr">{fmtCents(cashierBill.remaining_cents, currency)}</span></div>
+                      </div>
+
+                      <h3 className="font-extrabold text-lg mt-5 mb-2">{t.cashierPayments}</h3>
+                      {cashierBill.payments.length === 0 ? (
+                        <p className="text-white/50 text-sm">{t.cashierNoPayments}</p>
+                      ) : cashierBill.payments.map((py) => (
+                        <div key={py.id} className="flex items-center justify-between gap-2 text-sm border-t border-white/10 py-2">
+                          <span>{methodLabel(py.method)}{py.reference ? <span className="text-white/50"> — {py.reference}</span> : null}{py.recorded_by_name ? <span className="text-white/50"> · {py.recorded_by_name}</span> : null}</span>
+                          <span className="font-bold whitespace-nowrap" dir="ltr">{fmtCents(py.amount_cents, currency)}</span>
+                        </div>
+                      ))}
+
+                      {cashierBill.remaining_cents > 0 ? (
+                        <div className="mt-5 bg-white/5 border border-[#F39C12]/40 rounded-2xl p-4">
+                          <h3 className="font-extrabold text-lg mb-3">{t.cashierPayTitle}</h3>
+                          <div className="flex gap-2 flex-wrap mb-3">
+                            {cashierMethods().map((m) => (
+                              <button key={m} onClick={() => setCashierPayMethod(m)} className={'px-4 py-2 rounded-full text-sm font-bold ' + (cashierPayMethod === m ? 'bg-[#F39C12] text-[#1D0C0F]' : 'bg-white/10 hover:bg-white/20')}>{methodLabel(m)}</button>
+                            ))}
+                          </div>
+                          <div className="flex gap-2 flex-wrap mb-3">
+                            <button type="button" onClick={() => setCashierPayAmount(String((cashierBill.remaining_cents / 100).toFixed(2)))} className="px-3 py-1.5 rounded-full text-xs font-bold bg-[#F39C12] text-[#1D0C0F]">{t.cashierFullAmount}</button>
+                            <button type="button" onClick={() => setCashierPayAmount(String((cashierBill.remaining_cents / 200).toFixed(2)))} className="px-3 py-1.5 rounded-full text-xs font-bold bg-white/10 hover:bg-white/20">{t.cashierHalfAmount}</button>
+                            {[100, 200, 500].filter((v) => v <= cashierBill.remaining_cents / 100).map((v) => (
+                              <button key={v} type="button" onClick={() => setCashierPayAmount(String(v))} className="px-3 py-1.5 rounded-full text-xs font-bold bg-white/10 hover:bg-white/20" dir="ltr">{v}</button>
+                            ))}
+                          </div>
+                          <div className="grid sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-sm font-bold text-white/70 mb-1">{t.payAmount}</label>
+                              <input type="number" min="0" step="0.01" inputMode="decimal" value={cashierPayAmount} onChange={(e) => setCashierPayAmount(e.target.value)} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]" />
+                            </div>
+                            <div>
+                              <label className="block text-sm font-bold text-white/70 mb-1">{t.payNote}</label>
+                              <input type="text" value={cashierPayNote} onChange={(e) => setCashierPayNote(e.target.value)} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12]" />
+                            </div>
+                          </div>
+                          {cashierMsg ? <p className={'text-sm font-bold mt-3 ' + (cashierMsg === t.paymentRecorded ? 'text-emerald-400' : 'text-red-300')}>{cashierMsg}</p> : null}
+                          <div className="flex gap-2 mt-4 flex-wrap">
+                            <button disabled={cashierBusy} onClick={recordPayment} className="px-5 py-2.5 rounded-full font-bold text-sm bg-[#F39C12] text-[#1D0C0F] hover:bg-[#FFB833] disabled:opacity-50">{t.recordPayment}</button>
+                            {cashierBill.payments.length > 0 ? <button onClick={() => window.print()} className="px-5 py-2.5 rounded-full font-bold text-sm bg-white/10 hover:bg-white/20">{t.printReceipt}</button> : null}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="mt-5">
+                          <p className="text-emerald-400 font-extrabold text-lg">{t.billPaid}</p>
+                          <div className="flex gap-2 mt-3 flex-wrap">
+                            <button onClick={() => window.print()} className="px-5 py-2.5 rounded-full font-bold text-sm bg-[#F39C12] text-[#1D0C0F] hover:bg-[#FFB833]">{t.printReceipt}</button>
+                            {confirmDelete && confirmDelete.kind === 'table' && confirmDelete.id === cashierBill.session.table_id ? (
+                              <span className="flex gap-2 items-center flex-wrap">
+                                <span className="text-[#FFB833] text-xs font-bold">{t.resetTableConfirm}</span>
+                                <button disabled={busyId === cashierBill.session.table_id} onClick={async () => { await resetTable(cashierBill.session.table_id); setCashierBill(null); loadCashierBoard(); }} className="px-4 py-2 rounded-full text-sm font-bold bg-[#F39C12] text-[#1D0C0F] disabled:opacity-50">{t.resetTableBtn}</button>
+                                <button onClick={() => setConfirmDelete(null)} className="px-4 py-2 rounded-full text-sm font-bold bg-white/10">{t.cancel}</button>
+                              </span>
+                            ) : (
+                              <button onClick={() => setConfirmDelete({ kind: 'table', id: cashierBill.session.table_id })} className="px-5 py-2.5 rounded-full font-bold text-sm bg-[#F39C12]/20 text-[#FFB833] hover:bg-[#F39C12]/30">{t.resetTableBtn}</button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="no-print">
+                    {cashierBoard.length === 0 ? (
+                      <p className="text-white/50 text-center py-10">{t.cashierNoBills}</p>
+                    ) : (
+                      <div>
+                        <div className="grid grid-cols-3 gap-3 mb-4">
+                          <div className="bg-[#1D0C0F] border border-white/10 rounded-2xl p-3 text-center">
+                            <p className="text-xs font-bold text-white/60">{t.cashierOpenBills}</p>
+                            <p className="font-extrabold text-2xl mt-1" dir="ltr">{cashierBoard.filter((sb) => sb.remaining_cents > 0).length}</p>
+                          </div>
+                          <div className="bg-[#1D0C0F] border border-white/10 rounded-2xl p-3 text-center">
+                            <p className="text-xs font-bold text-white/60">{t.cashierOutstanding}</p>
+                            <p className="font-extrabold text-2xl mt-1 text-[#FFB833]" dir="ltr">{fmtCents(cashierBoard.reduce((a, sb) => a + sb.remaining_cents, 0), currency)}</p>
+                          </div>
+                          <div className="bg-[#1D0C0F] border border-white/10 rounded-2xl p-3 text-center">
+                            <p className="text-xs font-bold text-white/60">{t.cashierCollected}</p>
+                            <p className="font-extrabold text-2xl mt-1 text-emerald-400" dir="ltr">{fmtCents(cashierBoard.reduce((a, sb) => a + sb.paid_cents, 0), currency)}</p>
+                          </div>
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {cashierBoard.map((sb) => (
+                          <button key={sb.session_id} onClick={() => openCashierBill(sb.session_id)} className="text-start bg-[#1D0C0F] border border-white/10 hover:border-[#F39C12]/60 rounded-2xl p-4">
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="font-extrabold text-2xl">{t.tableLabel} {sb.table_number}</span>
+                              <span className={'text-xs font-bold px-2.5 py-1 rounded-full ' + (sb.remaining_cents > 0 ? 'bg-[#F39C12] text-[#1D0C0F]' : 'bg-emerald-500 text-white')}>{sb.remaining_cents > 0 ? t.cashierOpenBadge : t.cashierPaidBadge}</span>
+                            </div>
+                            <p className="text-white/60 text-sm mt-1">{sb.orders_count} {t.cashierOrders} · {fmtTime(sb.opened_at, lang)}</p>
+                            <div className="mt-3">
+                              <p className="text-xs font-bold text-white/60">{t.remaining}</p>
+                              <p className={'font-extrabold text-3xl ' + (sb.remaining_cents > 0 ? 'text-[#FFB833]' : 'text-emerald-400')} dir="ltr">{fmtCents(sb.remaining_cents, currency)}</p>
+                              <div className="h-2 rounded-full bg-white/10 overflow-hidden mt-2">
+                                <div className="h-full bg-emerald-500 rounded-full" style={{ width: (sb.total_cents > 0 ? Math.round(sb.paid_cents / sb.total_cents * 100) : 0) + '%' }} />
+                              </div>
+                              <div className="flex justify-between text-sm mt-2">
+                                <span className="text-white/70">{t.total} <b className="text-white" dir="ltr">{fmtCents(sb.total_cents, currency)}</b></span>
+                                <span className="text-white/70">{t.paid} <b className="text-emerald-400" dir="ltr">{fmtCents(sb.paid_cents, currency)}</b></span>
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Receipt sheet: renders only once a payment exists. It is
+                    the only part of this section without no-print, so
+                    window.print() prints just the receipt (58/80mm). */}
+                {cashierBill && cashierBill.payments && cashierBill.payments.length > 0 ? (
+                  <div className="receipt-sheet mx-auto mt-6 rounded-xl p-4" style={{ width: (cashierBill.receipt.width_mm === 58 ? 220 : 300) + 'px', maxWidth: '100%', background: '#fff', color: '#000' }}>
+                    <div className="text-center">
+                      <p className="font-extrabold text-lg leading-tight">{cashierBill.restaurant.name}</p>
+                      <p className="text-xs">{cashierBill.restaurant.branch_name}</p>
+                      {cashierBill.restaurant.branch_address ? <p className="text-xs">{cashierBill.restaurant.branch_address}</p> : null}
+                      {cashierBill.restaurant.branch_phone ? <p className="text-xs" dir="ltr">{cashierBill.restaurant.branch_phone}</p> : null}
+                      <p className="text-xs mt-1">{t.receiptNo} {shortId(cashierBill.session.id)}</p>
+                      <p className="text-xs">{fmtTime(new Date().toISOString(), lang)}</p>
+                      <p className="text-sm font-bold mt-1">{t.tableLabel} {cashierBill.session.table_number}</p>
+                    </div>
+                    <hr className="my-2 border-dashed" />
+                    {(cashierBill.orders || []).map((o) => (
+                      <div key={o.id}>
+                        {(o.items || []).map((it) => (
+                          <div key={it.id} className="flex justify-between gap-2 text-xs py-0.5">
+                            <span>{lang === 'ar' ? it.product_name_ar : it.product_name_en} × {it.qty}</span>
+                            <span dir="ltr">{fmtCents(it.unit_price_cents, cashierBill.receipt.currency)} × {it.qty}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                    <hr className="my-2 border-dashed" />
+                    <div className="text-xs space-y-0.5">
+                      <div className="flex justify-between"><span>{t.subtotal}</span><span dir="ltr">{fmtCents(cashierBill.totals.subtotal_cents, cashierBill.receipt.currency)}</span></div>
+                      {cashierBill.totals.discount_cents > 0 ? <div className="flex justify-between"><span>{t.discount}</span><span dir="ltr">− {fmtCents(cashierBill.totals.discount_cents, cashierBill.receipt.currency)}</span></div> : null}
+                      <div className="flex justify-between"><span>{t.tax}</span><span dir="ltr">{fmtCents(cashierBill.totals.tax_cents, cashierBill.receipt.currency)}</span></div>
+                      <div className="flex justify-between"><span>{t.service}</span><span dir="ltr">{fmtCents(cashierBill.totals.service_cents, cashierBill.receipt.currency)}</span></div>
+                      <div className="flex justify-between font-extrabold text-sm"><span>{t.total}</span><span dir="ltr">{fmtCents(cashierBill.totals.total_cents, cashierBill.receipt.currency)}</span></div>
+                      {(cashierBill.payments || []).map((py) => (
+                        <div key={py.id} className="flex justify-between"><span>{methodLabel(py.method)}</span><span dir="ltr">{fmtCents(py.amount_cents, cashierBill.receipt.currency)}</span></div>
+                      ))}
+                      <div className="flex justify-between font-bold"><span>{t.remaining}</span><span dir="ltr">{fmtCents(cashierBill.remaining_cents, cashierBill.receipt.currency)}</span></div>
+                    </div>
+                    {cashierBill.receipt.footer ? <p className="text-center text-xs mt-3">{cashierBill.receipt.footer}</p> : null}
+                  </div>
+                ) : null}
+              </section>
+            )}
+
+            {tab === 'qr' && (
+              <section className="mt-4 animate-fade-up qr-print-area">
+                <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
+                  <div>
+                    <h2 className="font-extrabold text-xl">{t.qrTitle}</h2>
+                    <p className="text-white/60 text-sm mt-1 max-w-2xl leading-relaxed">{t.qrSub}</p>
+                  </div>
+                  <button onClick={() => window.print()} className="no-print px-5 py-2.5 rounded-full font-bold text-sm bg-[#F39C12] text-[#1D0C0F] hover:bg-[#FFB833]">{t.qrPrint}</button>
+                </div>
+                {typeof window.qrcode === 'undefined' ? (
+                  <div className="bg-amber-500/15 border border-amber-500/40 text-amber-200 text-sm rounded-xl px-4 py-3 mb-4 no-print">{t.qrLibFailed}</div>
+                ) : null}
+                {tables.length > 0 && !tables.some((tb) => tb.qr_token) ? (
+                  <div className="bg-red-500/15 border border-red-500/40 text-red-300 text-sm rounded-xl px-4 py-3 mb-4">{t.qrNoTokens}</div>
+                ) : null}
+                {tables.length === 0 ? (
+                  <p className="text-white/50 text-center py-10">{t.noTables}</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 qr-grid">
+                    {tables.map((tb) => {
+                      const url = customerUrlForTable(tb);
+                      const img = url ? qrDataUrl(url) : null;
+                      return (
+                        <div key={tb.id} className="qr-card bg-white text-black rounded-2xl p-4 text-center">
+                          <p className="font-extrabold text-2xl">{t.tableLabel} {tb.number}</p>
+                          <p className="text-sm opacity-70">{tb.floor || ''}{tb.capacity ? ' · ' + tb.capacity : ''}</p>
+                          {img ? (
+                            <img src={img} alt={'QR ' + t.tableLabel + ' ' + tb.number} className="mx-auto my-3 w-40 h-40" />
+                          ) : (
+                            <p className="text-sm my-3">{t.qrNoToken}</p>
+                          )}
+                          <p className="text-xs opacity-70">{t.qrScanHint}</p>
+                          {url ? (
+                            <p className="text-[11px] break-all mt-2" dir="ltr">{url}</p>
+                          ) : null}
+                          {url ? (
+                            <button onClick={async () => {
+                              try { await navigator.clipboard.writeText(url); } catch (e) {
+                                const ta = document.createElement('textarea');
+                                ta.value = url; document.body.appendChild(ta); ta.select();
+                                try { document.execCommand('copy'); } catch (e2) {}
+                                document.body.removeChild(ta);
+                              }
+                              setCopiedId(tb.id);
+                              setTimeout(() => setCopiedId((c) => c === tb.id ? null : c), 2000);
+                            }} className="no-print mt-3 px-4 py-2 rounded-full text-sm font-bold bg-[#F39C12] text-[#1D0C0F]">
+                              {copiedId === tb.id ? t.qrCopied : t.qrCopy}
+                            </button>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+            {tab === 'settings' && (
+            <section className="mt-4 animate-fade-up">
+              <h2 className="font-extrabold text-xl mb-1">{t.settingsTitle}</h2>
+              <p className="text-white/60 text-sm mb-4 max-w-2xl leading-relaxed">{t.settingsSub}</p>
+              {!settingsForm ? (
+                <p className="text-white/50 py-6">{t.loading}</p>
+              ) : (
+                <div className="bg-[#1D0C0F] border border-white/10 rounded-2xl p-4 max-w-2xl">
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-sm font-bold text-white/70 mb-1">{t.taxPercent}</label>
+                      <input type="number" min="0" max="100" step="0.5" inputMode="decimal" disabled={!canEditSettings} value={settingsForm.tax_percent} onChange={(e) => setSettingsForm({ ...settingsForm, tax_percent: e.target.value })} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12] disabled:opacity-50" />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-bold text-white/70 mb-1">{t.servicePercent}</label>
+                      <input type="number" min="0" max="100" step="0.5" inputMode="decimal" disabled={!canEditSettings} value={settingsForm.service_percent} onChange={(e) => setSettingsForm({ ...settingsForm, service_percent: e.target.value })} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12] disabled:opacity-50" />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-bold text-white/70 mb-1">{t.currencyLabel}</label>
+                      <input type="text" maxLength="3" disabled={!canEditSettings} value={settingsForm.currency} onChange={(e) => setSettingsForm({ ...settingsForm, currency: e.target.value })} dir="ltr" className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12] disabled:opacity-50 uppercase" />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-bold text-white/70 mb-1">{t.receiptFooter}</label>
+                      <input type="text" maxLength="200" disabled={!canEditSettings} value={settingsForm.receipt_footer} onChange={(e) => setSettingsForm({ ...settingsForm, receipt_footer: e.target.value })} className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-2.5 outline-none focus:border-[#F39C12] disabled:opacity-50" />
+                    </div>
+                  </div>
+                  {settingsMsg ? <p className={'text-sm font-bold mt-3 ' + (settingsMsg === t.settingsSaved ? 'text-emerald-400' : 'text-red-300')}>{settingsMsg}</p> : null}
+                  <div className="flex gap-2 mt-4">
+                    {canEditSettings ? (
+                      <button disabled={settingsBusy} onClick={saveSettings} className="px-5 py-2.5 rounded-full font-bold text-sm bg-[#F39C12] text-[#1D0C0F] disabled:opacity-50">{t.save}</button>
+                    ) : (
+                      <p className="text-sm text-[#FFB833] font-bold">{t.settingsNotAllowed}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+            )}
+          </main>
+          <footer className="text-center text-white/40 text-xs py-6">{t.demoNote}</footer>
+        </div>
+      </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>

@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Aroma &amp; Velvet — نظام إدارة المطاعم والكافيهات</title>
+<meta name="description" content="نظام إدارة مطاعم وكافيهات كامل: منيو QR على الطاولة، طلبات لحظية للمطبخ، كاشير وفواتير وورديات — كل ده في لوحة تحكم واحدة. جرّب النسخة التجريبية بنفسك." />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Aroma &amp; Velvet" />
+<meta property="og:title" content="Aroma &amp; Velvet — نظام إدارة المطاعم والكافيهات" />
+<meta property="og:description" content="عميلك يمسح الـ QR ويطلب من موبايله، والطلب يوصل المطبخ والكاشير في نفس اللحظة. شوف النسخة التجريبية بنفسك." />
+<meta property="og:url" content="https://aroma-velvet.amd951753795.workers.dev/" />
+<meta property="og:image" content="https://ahmadfathi561-collab.github.io/Aroma-Velvet/app/shared/assets/hero.jpg" />
+<meta property="og:image:width" content="1600" />
+<meta property="og:image:height" content="900" />
+<meta property="og:locale" content="ar_EG" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="theme-color" content="#1D0C0F" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%98%95%3C/text%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&family=Playfair+Display:wght@700&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #212121; color: #fff; font-family: 'Cairo', sans-serif; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+  /* Warm cafe backdrop: fixed photo + dark gradient overlay, content above it. */
+  .page-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; background: url('app/shared/assets/hero.jpg') center center / cover no-repeat; }
+  .page-bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(33,33,33,0.72) 0%, rgba(33,33,33,0.86) 35%, rgba(29,12,15,0.92) 70%, rgba(29,12,15,0.94) 100%); }
+  body > * { position: relative; z-index: 1; }
+  .logo { font-family: 'Playfair Display', serif; font-size: 42px; color: #F39C12; line-height: 1.1; }
+  .logo small { display: block; font-family: 'Cairo', sans-serif; font-size: 15px; color: rgba(255,255,255,.6); margin-top: 6px; }
+  h1 { font-size: 26px; font-weight: 800; margin-top: 28px; color: #FFF6E8; }
+  p.sub { color: rgba(255,255,255,.75); max-width: 560px; line-height: 1.9; margin-top: 10px; font-size: 16px; }
+  .cards { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; margin-top: 36px; }
+  .card { display: block; width: 280px; background: rgba(29,12,15,.82); backdrop-filter: blur(6px); border: 1px solid rgba(255,255,255,.1); border-radius: 20px; padding: 24px 20px; text-decoration: none; color: #fff; transition: border-color .2s, transform .2s; }
+  .card:hover { border-color: #F39C12; transform: translateY(-3px); }
+  .card .icon { font-size: 34px; }
+  .card h2 { font-size: 20px; font-weight: 800; margin-top: 10px; color: #FFF6E8; }
+  .card p { color: rgba(255,255,255,.65); font-size: 14px; line-height: 1.8; margin-top: 6px; }
+  .card .cta { display: inline-block; margin-top: 14px; background: linear-gradient(90deg, #F39C12, #FFB833); color: #1D0C0F; font-weight: 800; font-size: 14px; padding: 10px 22px; border-radius: 999px; }
+  .card.ghost .cta { background: rgba(255,255,255,.1); color: #fff; }
+  footer { margin-top: 44px; color: rgba(255,255,255,.45); font-size: 13px; line-height: 1.8; }
+
+  button.card { font-family: inherit; cursor: pointer; }
+  .demo-tables { width: min(1120px, 100%); margin-top: 28px; background: rgba(29,12,15,.88); backdrop-filter: blur(8px); border: 1px solid rgba(243,156,18,.35); border-radius: 24px; padding: 26px 20px 22px; box-shadow: 0 24px 60px rgba(0,0,0,.35); }
+  .demo-tables[hidden] { display: none; }
+  .demo-tables h2 { font-size: 24px; font-weight: 800; color: #FFF6E8; }
+  .demo-tables .demo-note { color: rgba(255,255,255,.72); line-height: 1.9; margin: 8px auto 0; max-width: 720px; }
+  .demo-status { margin: 18px auto 0; max-width: 760px; border-radius: 14px; padding: 12px 16px; line-height: 1.8; font-size: 14px; }
+  .demo-status.loading { background: rgba(255,255,255,.08); color: rgba(255,255,255,.82); }
+  .demo-status.error { background: rgba(239,68,68,.14); border: 1px solid rgba(248,113,113,.45); color: #fecaca; }
+  .demo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin-top: 22px; }
+  .table-card { background: rgba(255,255,255,.96); color: #1D0C0F; border-radius: 18px; padding: 18px 14px 16px; box-shadow: 0 14px 34px rgba(0,0,0,.24); }
+  .table-card h3 { font-size: 21px; font-weight: 800; }
+  .table-state { display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 999px; background: #fff3d6; color: #7c4a03; font-size: 12px; font-weight: 700; }
+  .qr-wrap { min-height: 168px; display: flex; align-items: center; justify-content: center; margin: 14px 0 10px; }
+  .qr-wrap img { width: 168px; height: 168px; image-rendering: pixelated; }
+  .qr-fallback { color: #6b7280; font-size: 13px; line-height: 1.7; padding: 18px 8px; }
+  .scan-btn { display: block; width: 100%; background: linear-gradient(90deg, #F39C12, #FFB833); color: #1D0C0F; font-weight: 800; font-size: 14px; padding: 11px 12px; border-radius: 999px; text-decoration: none; }
+  .scan-btn:hover { filter: brightness(1.05); }
+  .table-link { display: block; margin-top: 10px; color: #7c4a03; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; direction: ltr; }
+</style>
+</head>
+<body>
+  <div class="page-bg" aria-hidden="true"></div>
+  <div class="logo">Aroma &amp; Velvet<small>☕ Maadi (Demo)</small></div>
+  <h1>نظام إدارة المطاعم والكافيهات</h1>
+  <p class="sub">منيو بالـ QR على الطاولة، طلبات لحظية، شاشة مطبخ، كاشير وفواتير وإيصالات، وورديات — كل ده في لوحة تحكم واحدة. جرّب النسخة التجريبية:</p>
+  <div class="cards">
+    <a class="card" href="app/admin/">
+      <div class="icon">🧾</div>
+      <h2>لوحة التحكم</h2>
+      <p>الطلبات، المطبخ، الطاولات، المنيو، الكاشير، رموز QR، والإعدادات.</p>
+      <span class="cta">افتح لوحة التحكم ←</span>
+    </a>
+    <button class="card ghost" id="demoCustomerBtn" type="button" aria-expanded="false" aria-controls="demoTables">
+      <div class="icon">📱</div>
+      <h2>تجربة العميل</h2>
+      <p>اختار طاولة من طاولات الديمو، امسح QR بتاعها أو افتحها كأنك عملت Scan.</p>
+      <span class="cta">اختر طاولة وجرّب ←</span>
+    </button>
+  </div>
+
+  <section class="demo-tables" id="demoTables" hidden aria-live="polite">
+    <h2>اختار طاولة وجرّب تجربة العميل</h2>
+    <p class="demo-note">دي طاولات النسخة التجريبية. امسح QR الطاولة بموبايلك، أو دوس الزر تحتها عشان تفتح نفس تجربة العميل كأنك عملت Scan بالظبط.</p>
+    <div class="demo-status loading" id="demoTablesStatus">جاري تحميل QR الطاولات…</div>
+    <div class="demo-grid" id="demoTablesGrid"></div>
+  </section>
+  <footer>نسخة تجريبية للعرض — Aroma &amp; Velvet مطعم تجريبي وليس مطعماً حقيقياً.<br/>Demo version for showcase — Aroma &amp; Velvet is a fictional demo restaurant.</footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+  <script src="app/shared/config.js"></script>
+  <script src="app/shared/supabase-client.js"></script>
+  <script>
+    (function () {
+      'use strict';
+      var button = document.getElementById('demoCustomerBtn');
+      var section = document.getElementById('demoTables');
+      var statusBox = document.getElementById('demoTablesStatus');
+      var grid = document.getElementById('demoTablesGrid');
+      var loaded = false;
+      var loading = false;
+      var statusLabels = {
+        available: 'متاحة',
+        occupied: 'مشغولة',
+        cleaning: 'قيد التنظيف',
+        reserved: 'محجوزة',
+        out_of_service: 'خارج الخدمة'
+      };
+
+      function customerUrl(token) {
+        return new URL('app/customer/?t=' + encodeURIComponent(token), window.location.href).href;
+      }
+
+      function qrDataUrl(url) {
+        if (typeof window.qrcode === 'undefined') return null;
+        try {
+          var qr = window.qrcode(0, 'M');
+          qr.addData(url);
+          qr.make();
+          return qr.createDataURL(6, 8);
+        } catch (e) {
+          return null;
+        }
+      }
+
+      function showError() {
+        statusBox.hidden = false;
+        statusBox.className = 'demo-status error';
+        statusBox.textContent = 'QR الطاولات لسه مش جاهز: خطوة SQL رقم 011 (011_demo_table_qrs.sql) محتاجة تتشغل الأول في Supabase SQL Editor، وبعدها حدّث الصفحة. مش هنعرض QR وهمي.';
+        grid.replaceChildren();
+      }
+
+      function renderTables(tables) {
+        grid.replaceChildren();
+        tables.slice().sort(function (a, b) {
+          return String(a.number).localeCompare(String(b.number), 'en', { numeric: true });
+        }).forEach(function (table) {
+          if (!table || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(table.qr_token || ''))) return;
+          var url = customerUrl(table.qr_token);
+          var card = document.createElement('article');
+          card.className = 'table-card';
+
+          var title = document.createElement('h3');
+          title.textContent = 'طاولة ' + table.number;
+          card.appendChild(title);
+
+          var state = document.createElement('span');
+          state.className = 'table-state';
+          state.textContent = statusLabels[table.status] || table.status || 'تجريبية';
+          card.appendChild(state);
+
+          var qrWrap = document.createElement('div');
+          qrWrap.className = 'qr-wrap';
+          var dataUrl = qrDataUrl(url);
+          if (dataUrl) {
+            var img = document.createElement('img');
+            img.src = dataUrl;
+            img.alt = 'QR طاولة ' + table.number;
+            qrWrap.appendChild(img);
+          } else {
+            var fallback = document.createElement('p');
+            fallback.className = 'qr-fallback';
+            fallback.textContent = 'تعذر رسم QR هنا، لكن زر الفتح والرابط تحت شغالين.';
+            qrWrap.appendChild(fallback);
+          }
+          card.appendChild(qrWrap);
+
+          var open = document.createElement('a');
+          open.className = 'scan-btn';
+          open.href = url;
+          open.textContent = 'افتح الطاولة كأنك عملت Scan';
+          card.appendChild(open);
+
+          var link = document.createElement('a');
+          link.className = 'table-link';
+          link.href = url;
+          link.textContent = url;
+          card.appendChild(link);
+
+          grid.appendChild(card);
+        });
+
+        if (!grid.children.length) {
+          showError();
+          return;
+        }
+        statusBox.hidden = true;
+        loaded = true;
+      }
+
+      async function loadTables() {
+        if (loaded || loading) return;
+        loading = true;
+        statusBox.hidden = false;
+        statusBox.className = 'demo-status loading';
+        statusBox.textContent = 'جاري تحميل QR الطاولات…';
+        try {
+          if (!window.Aroma || typeof window.Aroma.callRpc !== 'function') throw new Error('Supabase client unavailable');
+          var data = await window.Aroma.callRpc('demo_list_table_qrs', {});
+          var tables = Array.isArray(data) ? data : (data && Array.isArray(data.tables) ? data.tables : []);
+          if (!tables.length) throw new Error('No demo tables returned');
+          renderTables(tables);
+        } catch (e) {
+          showError();
+        } finally {
+          loading = false;
+        }
+      }
+
+      button.addEventListener('click', function () {
+        var willShow = section.hidden;
+        section.hidden = !willShow;
+        button.setAttribute('aria-expanded', String(willShow));
+        if (willShow) {
+          loadTables();
+          section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
